@@ -1,0 +1,27 @@
+[project]
+name = "dakghar"
+version = "0.0.1"
+description = "A tiny continuous-batching LLM inference server, written to learn how vLLM works."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "transformers",
+    "fastapi",
+    "uvicorn",
+    "prometheus-client",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "httpx",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
