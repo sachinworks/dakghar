@@ -237,9 +237,29 @@ dakghar/
 
 ## Built with
 
-- Python 3.11 or newer
+- Python 3.11 or 3.12 (PyTorch has no Intel-Mac builds for newer Pythons)
 - PyTorch and HuggingFace Transformers, for the model itself
 - FastAPI and Uvicorn, for the HTTP layer
+
+## Development
+
+Dependencies are managed with [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync                      # create .venv with all dependencies
+uv run pytest                # all tests (downloads distilgpt2 on first run)
+uv run pytest -m "not slow"  # skip the tests that load the model
+uv run ruff check . && uv run ruff format --check .
+```
+
+PyTorch no longer publishes builds for Intel Macs, so on those machines `uv sync` installs an older stack (PyTorch 2.2.2, Transformers 4.57). To test against the current stack, use the CPU-only Docker image:
+
+```bash
+docker build -t dakghar .
+docker run --rm -v dakghar-hf:/root/.cache/huggingface dakghar
+```
+
+CI runs the linters and the full test suite in that image on every pull request.
 
 ## How the code is written
 
