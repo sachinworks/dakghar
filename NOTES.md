@@ -4,6 +4,37 @@ What was learned in each session. One section per milestone, filled in as the wo
 
 ## M1. One request, start to finish
 
+Done 2026-12-15. `sampling.py` and `engine.py` (prefill, `decode_step_turns`, `free`, a greedy `generate` and `complete` helper) were written with an AI coding assistant at the author's request, not by hand as the README plans, and reviewed afterwards.
+
+**Proof.** `tests/test_engine.py` gives identical token IDs to `model.generate(do_sample=False)` on five prompts at 40 tokens, and on two prompts that stop at EOS: one after 7 tokens (EOS from a decode step) and one at the first token (EOS straight from prefill). 33 tests pass in about 25 s; `pytest -m "not slow"` runs the 17 that do not load the model.
+
+```
+$ uv run python -m dakghar.engine "The post office opens at" --max-tokens 20
+The post office opens at 9:30 a.m. on Monday, Sept. 11.
+```
+
+**The development machine is an Intel Mac (i7-4770HQ, macOS 12).** PyTorch publishes macOS wheels only for Apple silicon now; the last Intel-Mac build is 2.2.2, for Python ≤ 3.12. Transformers 5.x needs torch ≥ 2.6. So `pyproject.toml` uses platform markers: Intel Macs get torch 2.2.2, transformers 4.57.6 and numpy < 2; every other platform keeps torch 2.15 and transformers 5.24. Python is pinned to 3.12. Both paths are tested: natively on the Intel Mac (4.57), and in the CPU-only Docker image on Linux (torch 2.15.0+cpu, transformers 5.24.1), which is also what CI runs.
+
+**Transformers 5.x renamed the cache.** The model takes `cache=` and returns `out.cache`; `past_key_values` still works in 5.24 but warns and is removed in 5.40. 4.57 only knows `past_key_values`. `Engine` reads the model's `forward` signature once and `_forward` uses whichever name it has, so this is the only place the two versions differ. The cache object itself (`DynamicCache`, `.layers[i].keys/.values`, `update`) is the same in both.
+
+**An unexplained crash.** The very first Docker test run ended in a native crash; its header was lost. Five later runs, including one from an empty model cache, all passed. Worth watching in CI.
+
+**What the cache really looks like** (transformers 4.57.6, distilgpt2):
+
+- `out.past_key_values` is a `DynamicCache` with `.layers`, one `DynamicLayer` per model layer (6).
+- Each layer has `.keys` and `.values` of shape `[batch, heads, length, head_dim]` = `[1, 12, P, 64]`.
+- A cache can be rebuilt from our own tensors with `DynamicCache()` then `cache.update(key, value, layer_idx)` per layer. This is the same surface as 5.x. `from_legacy_cache` / `to_legacy_cache` still exist in 4.57 but are avoided, because 5.x dropped the tuple format.
+- The model extends the cache object passed in and returns that same object. It builds new tensors by concatenation, so our per-request tensors are not modified in place.
+- One decode step on a rebuilt cache matches a full forward pass over prompt plus token to within 4.6e-5 (float32, CPU).
+- Constants: 6 layers, 12 heads, head_dim 64, context 1,024, EOS 50,256.
+
+**Small things learned.**
+
+- `position_ids` is passed explicitly even in turn-based decode. Inferring it from the cache works for one request, but M3's padded batch needs it, so the code is the same shape in both places.
+- `model.generate` includes EOS in its output, so `generate` here does too. The text helper drops it with `skip_special_tokens=True`.
+- Greedy distilgpt2 often emits EOS immediately after a closing sentence such as "Follow us on Twitter." That is the prefill-only finish path the scheduler will need to handle in M2.
+- Top-p keeps a token when the mass of strictly more likely tokens is below `top_p`, so the top token always survives and the boundary is exclusive.
+
 ## M2. Many requests, taking turns
 
 ## M3. True batching
