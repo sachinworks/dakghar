@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dakghar HLD</title>
+<meta name="description" content="High-level design of dakghar, a tiny continuous-batching LLM inference server.">
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --text: #1d1f23; --muted: #5d636e;
+  --border: #e2ded4; --accent: #b4441c; --accent-soft: #f7e4da;
+  --t1: #2c6e9b; --t1-soft: #e3eef6; --t2: #3b7a4b; --t2-soft: #e3f0e6;
+  --warn: #9a6a00; --warn-soft: #fbf0d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171a; --surface: #1d2024; --surface-2: #24282d; --text: #e6e4df; --muted: #9ba1ab;
+    --border: #33373d; --accent: #e47a52; --accent-soft: #3a261e;
+    --t1: #6fb0dc; --t1-soft: #1c2b37; --t2: #7cc28d; --t2-soft: #1d2e22;
+    --warn: #e0b04a; --warn-soft: #33290f;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171a; --surface: #1d2024; --surface-2: #24282d; --text: #e6e4df; --muted: #9ba1ab;
+  --border: #33373d; --accent: #e47a52; --accent-soft: #3a261e;
+  --t1: #6fb0dc; --t1-soft: #1c2b37; --t2: #7cc28d; --t2-soft: #1d2e22;
+  --warn: #e0b04a; --warn-soft: #33290f;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
+code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 4px; }
+pre { background: var(--surface-2); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; border: 1px solid var(--border); }
+pre code { background: none; padding: 0; }
+a { color: var(--accent); }
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
+nav.toc { position: sticky; top: 24px; align-self: start; font-size: 14px; }
+nav.toc .label { text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; }
+nav.toc li { margin: 2px 0; }
+nav.toc a { color: var(--muted); text-decoration: none; display: block; padding: 3px 8px; border-left: 2px solid transparent; }
+nav.toc a:hover { color: var(--text); border-left-color: var(--accent); }
+header.doc { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 12px; }
+.eyebrow { color: var(--accent); font-weight: 600; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+h1 { font-size: 34px; line-height: 1.2; margin: 6px 0 10px; }
+h2 { font-size: 23px; margin: 48px 0 12px; padding-top: 8px; }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+.lede { color: var(--muted); font-size: 18px; margin: 0; max-width: 62ch; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pill { font-size: 12px; border: 1px solid var(--border); background: var(--surface); padding: 3px 10px; border-radius: 999px; color: var(--muted); }
+p, li { max-width: 72ch; }
+.table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; font-size: 13px; }
+tr:last-child td { border-bottom: none; }
+figure { margin: 18px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+figure svg { width: 100%; height: auto; display: block; }
+figcaption { color: var(--muted); font-size: 13.5px; margin-top: 10px; }
+.callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 14px 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.card h4 { margin: 0 0 6px; font-size: 15px; }
+.card p, .card ul { margin: 0; font-size: 14.5px; color: var(--muted); }
+.card ul { padding-left: 18px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.tag.hand { background: var(--accent-soft); color: var(--accent); }
+.tag.draft { background: var(--t1-soft); color: var(--t1); }
+ol.flow { counter-reset: f; list-style: none; padding: 0; }
+ol.flow li { counter-increment: f; position: relative; padding: 6px 0 6px 40px; }
+ol.flow li::before { content: counter(f); position: absolute; left: 0; top: 6px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+.timeline { display: grid; gap: 10px; margin: 14px 0; }
+.ms { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.ms .id { font-weight: 700; color: var(--accent); font-size: 20px; }
+.ms h4 { margin: 0 0 4px; font-size: 15px; }
+.ms p { margin: 0; font-size: 14.5px; color: var(--muted); }
+/* SVG theming */
+svg text { fill: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+svg .sub { fill: var(--muted); font-size: 12px; }
+svg .lbl { fill: var(--muted); font-size: 12px; }
+svg .box { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+svg .acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .th1 { fill: var(--t1-soft); stroke: var(--t1); stroke-width: 1.5; }
+svg .th2 { fill: var(--t2-soft); stroke: var(--t2); stroke-width: 1.5; }
+svg .panel { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 6 5; }
+svg .edge { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+svg .edge.dash { stroke-dasharray: 5 4; }
+svg .edge.hot { stroke: var(--accent); }
+svg { color: var(--muted); }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 60px; gap: 8px; }
+  nav.toc { position: static; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface); }
+  h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <div class="label">High-level design</div>
+  <ol>
+    <li><a href="#purpose">1. Purpose and scope</a></li>
+    <li><a href="#context">2. System context</a></li>
+    <li><a href="#runtime">3. Runtime shape</a></li>
+    <li><a href="#components">4. Components</a></li>
+    <li><a href="#flow">5. Request flow</a></li>
+    <li><a href="#batching">6. Continuous batching</a></li>
+    <li><a href="#kv">7. KV budget and admission</a></li>
+    <li><a href="#interfaces">8. External interfaces</a></li>
+    <li><a href="#deploy">9. Running it</a></li>
+    <li><a href="#decisions">10. Key decisions</a></li>
+    <li><a href="#roadmap">11. Build roadmap</a></li>
+    <li><a href="#risks">12. Risks</a></li>
+    <li><a href="#vllm">13. Against vLLM</a></li>
+  </ol>
+  <p style="margin-top:16px"><a href="lld.html">Low-level design &rarr;</a></p>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="eyebrow">dakghar · High-level design</div>
+  <h1>A tiny continuous-batching LLM server</h1>
+  <p class="lede">How dakghar is put together: the parts, the two threads that run them, how a request travels from HTTP to tokens and back, and why it is shaped this way.</p>
+  <div class="meta">
+    <span class="pill">Source: ARCHITECTURE.md, README.md</span>
+    <span class="pill">Status: planned, M1 in progress</span>
+    <span class="pill">Model: distilgpt2 on CPU</span>
+  </div>
+</header>
+
+<section id="purpose">
+<h2>1. Purpose and scope</h2>
+<p><em>Dakghar</em> is Hindi for "post office". It is a learning project: a few hundred lines of Python that serve a language model the way vLLM does, in small form, so that vLLM's own source becomes readable afterwards.</p>
+<div class="grid-2">
+  <div class="card">
+    <h4>Goals</h4>
+    <ul>
+      <li>Readable first: every file explainable line by line</li>
+      <li>The real ideas: prefill and decode, KV cache reuse, continuous batching, admission control, streaming, metrics</li>
+      <li>Runs on a laptop: <code>distilgpt2</code> on CPU</li>
+      <li>Measured, not claimed</li>
+      <li>Comparable with vLLM through the same OpenAI-style API</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>Non-goals</h4>
+    <ul>
+      <li>Speed</li>
+      <li>Paged KV memory, custom kernels, quantization, multi-GPU, LoRA</li>
+      <li>Full OpenAI API coverage, auth, rate limiting</li>
+      <li>Chat templates beyond a minimal one</li>
+      <li>Being safe to expose to the internet</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<section id="context">
+<h2>2. System context</h2>
+<p>dakghar is one Python process. Clients talk to it over HTTP in the OpenAI completions format. The benchmark client talks to dakghar and to vLLM with the same script, which is what makes the two comparable.</p>
+<figure>
+<svg viewBox="0 0 900 340" role="img" aria-label="System context: clients and the benchmark talk HTTP to the dakghar process, which contains the API server, scheduler, engine and metrics. The benchmark also targets vLLM.">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <rect class="box" x="20" y="57" width="150" height="56" rx="8"/>
+  <text x="95" y="81" text-anchor="middle" font-weight="600" font-size="14">Client</text>
+  <text class="sub" x="95" y="99" text-anchor="middle">curl / OpenAI SDK</text>
+
+  <rect class="box" x="20" y="150" width="150" height="56" rx="8"/>
+  <text x="95" y="174" text-anchor="middle" font-weight="600" font-size="14">Benchmark</text>
+  <text class="sub" x="95" y="192" text-anchor="middle">bench/measure.py</text>
+
+  <rect class="box" x="20" y="262" width="150" height="56" rx="8"/>
+  <text x="95" y="286" text-anchor="middle" font-weight="600" font-size="14">vLLM</text>
+  <text class="sub" x="95" y="304" text-anchor="middle">for comparison (M5)</text>
+
+  <rect class="panel" x="230" y="20" width="650" height="305" rx="12"/>
+  <text class="lbl" x="248" y="42">dakghar · one Python process</text>
+
+  <rect class="th1" x="260" y="55" width="200" height="74" rx="8"/>
+  <text x="360" y="86" text-anchor="middle" font-weight="600" font-size="14">API server</text>
+  <text class="sub" x="360" y="105" text-anchor="middle">server.py</text>
+
+  <rect class="th2" x="620" y="55" width="230" height="74" rx="8"/>
+  <text x="735" y="86" text-anchor="middle" font-weight="600" font-size="14">Scheduler</text>
+  <text class="sub" x="735" y="105" text-anchor="middle">scheduler.py + runner.py</text>
+
+  <rect class="th2" x="620" y="225" width="230" height="74" rx="8"/>
+  <text x="735" y="256" text-anchor="middle" font-weight="600" font-size="14">Engine</text>
+  <text class="sub" x="735" y="275" text-anchor="middle">engine.py · model + KV caches</text>
+
+  <rect class="box" x="260" y="225" width="200" height="74" rx="8"/>
+  <text x="360" y="256" text-anchor="middle" font-weight="600" font-size="14">/metrics · /health</text>
+  <text class="sub" x="360" y="275" text-anchor="middle">Prometheus text</text>
+
+  <path class="edge" d="M170,85 L258,85" marker-end="url(#ah)" marker-start="url(#ah)"/>
+  <text class="lbl" x="214" y="76" text-anchor="middle">HTTP · SSE</text>
+  <path class="edge" d="M170,178 L258,118" marker-end="url(#ah)"/>
+  <path class="edge dash" d="M95,206 L95,260" marker-end="url(#ah)"/>
+  <text class="lbl" x="104" y="238">same script</text>
+
+  <path class="edge hot" d="M460,78 L618,78" marker-end="url(#ah)"/>
+  <text class="lbl" x="539" y="70" text-anchor="middle">submit · abort</text>
+  <path class="edge" d="M618,108 L462,108" marker-end="url(#ah)"/>
+  <text class="lbl" x="539" y="124" text-anchor="middle">tokens (via runner)</text>
+
+  <path class="edge" d="M720,129 L720,223" marker-end="url(#ah)"/>
+  <text class="lbl" x="712" y="180" text-anchor="end">prefill · decode</text>
+  <path class="edge" d="M760,223 L760,131" marker-end="url(#ah)"/>
+  <text class="lbl" x="768" y="180">logits</text>
+
+  <path class="edge dash" d="M620,125 L462,240" marker-end="url(#ah)"/>
+  <text class="lbl" x="560" y="185" text-anchor="middle">stats</text>
+</svg>
+<figcaption>Blue runs on the asyncio event loop thread. Green runs on the engine thread. The only arrows that cross between them are <code>submit</code>/<code>abort</code> and the token bridge.</figcaption>
+</figure>
+</section>
+
+<section id="runtime">
+<h2>3. Runtime shape: two threads, one narrow crossing</h2>
+<p>A model call blocks for milliseconds at a time. On the event loop it would stop the server from accepting or streaming anything while a step runs, so the scheduler gets its own thread. PyTorch releases the GIL inside its operations, which keeps the event loop responsive.</p>
+<figure>
+<svg viewBox="0 0 900 290" role="img" aria-label="Thread 1 holds server.py and per-request queues. Thread 2 holds scheduler, engine plus sampling, and runner. Server calls submit and abort on the scheduler; runner pushes tokens into the queues with call_soon_threadsafe.">
+  <defs>
+    <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <rect class="panel" x="20" y="20" width="330" height="255" rx="12"/>
+  <text class="lbl" x="36" y="42">Thread 1 · asyncio event loop</text>
+  <rect class="th1" x="40" y="58" width="290" height="68" rx="8"/>
+  <text x="185" y="86" text-anchor="middle" font-weight="600" font-size="14">server.py</text>
+  <text class="sub" x="185" y="105" text-anchor="middle">HTTP, SSE, validation, tokenizer</text>
+  <rect class="th1" x="40" y="198" width="290" height="58" rx="8"/>
+  <text x="185" y="222" text-anchor="middle" font-weight="600" font-size="14">asyncio.Queue</text>
+  <text class="sub" x="185" y="240" text-anchor="middle">one per request</text>
+  <path class="edge" d="M185,198 L185,128" marker-end="url(#ah2)"/>
+  <text class="lbl" x="194" y="168">await get()</text>
+
+  <rect class="panel" x="520" y="20" width="360" height="255" rx="12"/>
+  <text class="lbl" x="536" y="42">Thread 2 · engine loop</text>
+  <rect class="th2" x="540" y="58" width="145" height="68" rx="8"/>
+  <text x="612" y="86" text-anchor="middle" font-weight="600" font-size="14">scheduler.py</text>
+  <text class="sub" x="612" y="105" text-anchor="middle">queues, budget</text>
+  <rect class="th2" x="725" y="58" width="140" height="68" rx="8"/>
+  <text x="795" y="86" text-anchor="middle" font-weight="600" font-size="14">engine.py</text>
+  <text class="sub" x="795" y="105" text-anchor="middle">+ sampling.py</text>
+  <path class="edge" d="M685,92 L723,92" marker-end="url(#ah2)"/>
+  <rect class="th2" x="540" y="198" width="145" height="58" rx="8"/>
+  <text x="612" y="222" text-anchor="middle" font-weight="600" font-size="14">runner.py</text>
+  <text class="sub" x="612" y="240" text-anchor="middle">loop, bridge, metrics</text>
+  <path class="edge" d="M590,198 L590,128" marker-end="url(#ah2)"/>
+  <text class="lbl" x="582" y="168" text-anchor="end">step()</text>
+  <path class="edge" d="M640,128 L640,196" marker-end="url(#ah2)"/>
+  <text class="lbl" x="648" y="160">on_token</text>
+  <text class="lbl" x="648" y="175">on_finish</text>
+
+  <path class="edge hot" d="M330,80 L538,80" marker-end="url(#ah2)"/>
+  <text class="lbl" x="434" y="72" text-anchor="middle">submit() · abort()</text>
+  <text class="lbl" x="434" y="98" text-anchor="middle">lock-guarded inbox</text>
+  <path class="edge hot" d="M540,228 L332,228" marker-end="url(#ah2)"/>
+  <text class="lbl" x="434" y="220" text-anchor="middle">call_soon_threadsafe</text>
+  <text class="lbl" x="434" y="246" text-anchor="middle">(queue.put_nowait, token)</text>
+</svg>
+<figcaption>The two red arrows are the only places where state crosses threads. Everything else on each side is single-threaded.</figcaption>
+</figure>
+<div class="callout">vLLM makes the same split one level heavier: its API server and engine core are separate processes talking over a socket. That is the first thing to look for in M5.</div>
+</section>
+
+<section id="components">
+<h2>4. Components</h2>
+<p>Each module owns one thing and is kept ignorant of the rest. The "knows nothing about" column is the rule that keeps the hand-written core testable without threads or HTTP.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Module</th><th>Owns</th><th>Knows nothing about</th><th>Written</th></tr></thead>
+<tbody>
+<tr><td><code>request.py</code></td><td>The <code>Request</code> record and its states</td><td>Everything else</td><td><span class="tag draft">Drafted</span></td></tr>
+<tr><td><code>sampling.py</code></td><td>Logits to one token ID</td><td>Requests, the model</td><td><span class="tag hand">By hand</span></td></tr>
+<tr><td><code>engine.py</code></td><td>Model, tokenizer, per-request KV caches, prefill, both decode steps</td><td>Queues, budgets, HTTP</td><td><span class="tag hand">By hand</span></td></tr>
+<tr><td><code>scheduler.py</code></td><td>Inbox, waiting queue, running list, KV budget, <code>step()</code></td><td>Threads, asyncio, HTTP, Prometheus</td><td><span class="tag hand">By hand</span></td></tr>
+<tr><td><code>runner.py</code></td><td>The thread that calls <code>step()</code>, the asyncio bridge, metric updates</td><td>Model internals</td><td><span class="tag draft">Drafted</span></td></tr>
+<tr><td><code>server.py</code></td><td>FastAPI routes, validation, SSE, incremental detokenising, <code>/metrics</code></td><td>Model internals</td><td><span class="tag draft">Drafted</span></td></tr>
+<tr><td><code>bench/measure.py</code></td><td>Timing client for any OpenAI-compatible server</td><td>dakghar internals</td><td><span class="tag draft">Drafted</span></td></tr>
+</tbody></table></div>
+<p>The post office mapping from the README still holds: the API server is the counter, the waiting queue is the line at the door, the scheduler is the office manager, the engine is the pen pal, the KV budget is desk space, and metrics are the dials by the door.</p>
+</section>
+
+<section id="flow">
+<h2>5. Request flow</h2>
+<ol class="flow">
+  <li><strong>Arrive.</strong> Client sends <code>POST /v1/completions</code> with prompt, <code>max_tokens</code> and sampling settings.</li>
+  <li><strong>Validate and tokenize.</strong> On the event loop. Requests that can never fit are rejected with HTTP 400 here, before queuing.</li>
+  <li><strong>Submit.</strong> A <code>Request</code> with its own <code>asyncio.Queue</code> is handed to the scheduler's inbox.</li>
+  <li><strong>Wait.</strong> At the next step it moves to the waiting deque.</li>
+  <li><strong>Admit.</strong> When it reaches the head and <code>prompt_tokens + max_tokens</code> fits in the free budget, it is reserved and prefilled. The first token comes from prefill.</li>
+  <li><strong>Decode.</strong> Each later step produces one more token for every running request, reusing its KV cache.</li>
+  <li><strong>Sample.</strong> Temperature, then top-p, then a weighted pick using the request's own seeded generator.</li>
+  <li><strong>Stream.</strong> The token crosses to the event loop, is detokenised incrementally and sent as a server-sent event.</li>
+  <li><strong>Finish.</strong> On EOS, <code>max_tokens</code> or client disconnect: KV cache freed, reservation returned, final event sent.</li>
+</ol>
+</section>
+
+<section id="batching">
+<h2>6. Continuous batching</h2>
+<p>New requests join between steps, and finished ones leave between steps. Nobody waits for a whole batch to end. Each call to <code>scheduler.step()</code> does four things, in order:</p>
+<div class="grid-2">
+  <div class="card"><h4>1 · Drain</h4><p>Move new requests from the thread-safe inbox to the waiting deque. Apply pending aborts. The only step that touches shared state.</p></div>
+  <div class="card"><h4>2 · Admit</h4><p>While the head of the waiting deque fits: reserve, prefill, sample and emit the first token.</p></div>
+  <div class="card"><h4>3 · Decode</h4><p>One decode call for requests admitted before this step. Sample and emit one token each.</p></div>
+  <div class="card"><h4>4 · Clean up</h4><p>For each finished request: free its KV cache, return its reservation, call <code>on_finish</code>.</p></div>
+</div>
+<p>Decoding comes in two versions, selected by <code>--batching</code>, so one benchmark can compare them:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Mode</th><th>Milestone</th><th>Model calls per step</th><th>What it teaches</th></tr></thead>
+<tbody>
+<tr><td><code>turns</code></td><td>M2</td><td>One per running request</td><td>Scheduling and join/leave mid-flight, without padding</td></tr>
+<tr><td><code>batched</code></td><td>M3</td><td>One for all running requests</td><td>Left-padded caches, attention masks, explicit positions, and the cost of copying caches every step</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="kv">
+<h2>7. KV budget and admission</h2>
+<p>Real engines reserve a pool of GPU memory and hand it out in blocks. dakghar models the same idea with one number, <code>--kv-budget-tokens</code> (default 4,096).</p>
+<ul>
+  <li><strong>Reserve the worst case.</strong> A request holds <code>prompt_tokens + max_tokens</code> from admission until it finishes.</li>
+  <li><strong>First come, first served.</strong> If the head of the queue does not fit, nothing behind it is admitted, even if it would fit.</li>
+  <li><strong>Reject the impossible early.</strong> The server returns HTTP 400 when a request exceeds the whole budget (it would block the queue for ever) or the model's context length (1,024 for distilgpt2).</li>
+  <li><strong>Usage overstates reality.</strong> <code>kv_cache_usage_perc</code> is reserved over budget, not tokens actually cached.</li>
+</ul>
+<pre><code>bytes per token = layers x heads x head_dim x 2 (K and V) x bytes per number
+                = 6 x 12 x 64 x 2 x 4 = 36,864   (distilgpt2, fp32)
+4,096-token budget ≈ 151 MB of KV cache</code></pre>
+</section>
+
+<section id="interfaces">
+<h2>8. External interfaces</h2>
+<h3>HTTP API (OpenAI subset)</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td>POST</td><td><code>/v1/completions</code></td><td>Text in, text out. Supports <code>stream</code> and <code>stream_options.include_usage</code></td></tr>
+<tr><td>GET</td><td><code>/v1/models</code></td><td>The one model being served</td></tr>
+<tr><td>GET</td><td><code>/metrics</code></td><td>Prometheus text format</td></tr>
+<tr><td>GET</td><td><code>/health</code></td><td>200 once the model is loaded</td></tr>
+</tbody></table></div>
+<p>Request fields: <code>model</code>, <code>prompt</code>, <code>max_tokens</code>, <code>temperature</code>, <code>top_p</code>, <code>stream</code>, <code>seed</code>.</p>
+<h3>Metrics</h3>
+<p>Named to mirror vLLM's, so the same dashboards work for both.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Metric</th><th>Type</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>dakghar:num_requests_running</code></td><td>Gauge</td><td>Requests being generated now</td></tr>
+<tr><td><code>dakghar:num_requests_waiting</code></td><td>Gauge</td><td>Requests in the queue</td></tr>
+<tr><td><code>dakghar:kv_cache_usage_perc</code></td><td>Gauge</td><td>Share of the KV budget reserved, 0 to 1</td></tr>
+<tr><td><code>dakghar:time_to_first_token_seconds</code></td><td>Histogram</td><td>Arrival to first token</td></tr>
+<tr><td><code>dakghar:generation_tokens_total</code></td><td>Counter</td><td>Tokens produced since start</td></tr>
+<tr><td><code>dakghar:prompt_tokens_total</code></td><td>Counter</td><td>Prompt tokens processed since start</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="deploy">
+<h2>9. Running it</h2>
+<pre><code>python -m dakghar.server --model distilgpt2 --kv-budget-tokens 4096 \
+    --port 8000 --batching batched --torch-threads 4</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>--model</code></td><td>HuggingFace model name. Default <code>distilgpt2</code></td></tr>
+<tr><td><code>--kv-budget-tokens</code></td><td>Size of the KV budget. Default 4,096</td></tr>
+<tr><td><code>--port</code></td><td>HTTP port</td></tr>
+<tr><td><code>--batching turns|batched</code></td><td>Which decode step the scheduler uses</td></tr>
+<tr><td><code>--torch-threads</code></td><td>Intra-op threads for PyTorch; used to explain CPU batching results</td></tr>
+</tbody></table></div>
+<p>Stack: Python 3.11–3.12, PyTorch, Transformers 5.x (4.57 with PyTorch 2.2.2 on Intel Macs), FastAPI, Uvicorn, <code>prometheus-client</code>. Dev: pytest, httpx. Managed with <code>uv</code>.</p>
+</section>
+
+<section id="decisions">
+<h2>10. Key decisions</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Decision</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>Engine loop on its own long-lived thread, not <code>run_in_executor</code> per step</td><td>One owner of all scheduler state. No locks beyond the inbox</td></tr>
+<tr><td><code>scheduler.step()</code> is synchronous and does one iteration</td><td>Tests drive it step by step and assert on exact state</td></tr>
+<tr><td>Callbacks on the request, not queues</td><td>The scheduler does not need to know asyncio exists</td></tr>
+<tr><td>Engine returns logits; scheduler samples</td><td>Sampling stays out of model code; each request has its own seeded generator, so output does not depend on batch-mates</td></tr>
+<tr><td>Prefill is not batched</td><td>Avoids a second padding scheme. The stall it causes is worth measuring</td></tr>
+<tr><td>Sampling works on one row of logits</td><td>Readable and testable on hand-computed numbers</td></tr>
+<tr><td><code>stream_options.include_usage</code> supported</td><td>Held-back characters mean SSE events are not one per token; the benchmark needs exact counts</td></tr>
+<tr><td>Budget counted in tokens, not bytes</td><td>Simple. Bytes are tokens x 36,864 for distilgpt2</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="roadmap">
+<h2>11. Build roadmap</h2>
+<div class="timeline">
+  <div class="ms"><div class="id">M1</div><div><h4>One request, start to finish</h4><p>Inspect the HF cache API, write sampling and the engine's prefill and turn-based decode. <strong>Proof:</strong> identical tokens to <code>model.generate(do_sample=False)</code>.</p></div></div>
+  <div class="ms"><div class="id">M2</div><div><h4>Many requests, taking turns</h4><p>Scheduler with inbox, waiting deque, running list and <code>step()</code>. <strong>Proof:</strong> a log showing a late short request starting before an early long one finishes.</p></div></div>
+  <div class="ms"><div class="id">M3</div><div><h4>True batching</h4><p><code>decode_step_batched</code> with left-padding. <strong>Proof:</strong> same tokens as M2 at temperature 0, and a throughput number for each.</p></div></div>
+  <div class="ms"><div class="id">M4</div><div><h4>A real server</h4><p>KV budget, runner, FastAPI, SSE, metrics. <strong>Proof:</strong> README <code>curl</code> works; <code>/metrics</code> moves under load.</p></div></div>
+  <div class="ms"><div class="id">M5</div><div><h4>Measure and compare</h4><p>Benchmark at 1–16 concurrent requests for both modes and vLLM. <strong>Proof:</strong> filled table and the vLLM comparison in <code>NOTES.md</code>.</p></div></div>
+</div>
+</section>
+
+<section id="risks">
+<h2>12. Risks</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Risk</th><th>When</th><th>Response</th></tr></thead>
+<tbody>
+<tr><td>HF cache API differs from what the M3 design assumes</td><td>M1</td><td>Inspect before writing engine code; only conversion functions depend on it</td></tr>
+<tr><td>Batched and unbatched logits differ slightly and flip a near-tie</td><td>M3</td><td>Compare logits with a tolerance; record any near-tie flip</td></tr>
+<tr><td>Little batching gain on CPU with a small model</td><td>M3</td><td>Not a failure. Report it, and vary <code>--torch-threads</code></td></tr>
+<tr><td>vLLM needs a Linux GPU; dev machine is an Intel Mac</td><td>M5</td><td>Run both servers on the same machine or the numbers cannot be compared</td></tr>
+<tr><td>Greedy distilgpt2 stops early on some prompts</td><td>M5</td><td>Pick prompts that run to <code>max_tokens</code>; compute rates from reported usage</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="vllm">
+<h2>13. Against vLLM</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Topic</th><th>dakghar</th><th>vLLM</th></tr></thead>
+<tbody>
+<tr><td>Process shape</td><td>One process, two threads</td><td>API server and engine core in separate processes</td></tr>
+<tr><td>KV memory</td><td>One token budget, one cache object per request, worst case reserved</td><td>Pre-reserved GPU pool in fixed blocks, allocated as tokens are produced, with preemption</td></tr>
+<tr><td>Prefix caching</td><td>None</td><td>Reuses blocks for shared prompt openings</td></tr>
+<tr><td>Batching</td><td>Padded batches in plain PyTorch, cache copied every step</td><td>Paged attention kernels, no copying</td></tr>
+<tr><td>Scheduling</td><td>FCFS, head-of-line blocking</td><td>Priorities, preemption, batched-token limits, chunked prefill</td></tr>
+<tr><td>Hardware and models</td><td>CPU, GPT-2 style</td><td>One or many GPUs, most model families, quantization</td></tr>
+</tbody></table></div>
+<p>Details of every module, algorithm and interface are in the <a href="lld.html">low-level design</a>.</p>
+</section>
+</main>
+</div>
+</body>
+</html>

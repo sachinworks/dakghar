@@ -129,7 +129,7 @@ layers x heads x numbers per head x 2 (key and value) x bytes per number
 
 Each milestone is one working session and ends with something that runs.
 
-- [ ] **M1. One request, start to finish.** Load the model, run a generation loop with the KV cache, return text. Check the output matches `model.generate` with greedy decoding.
+- [x] **M1. One request, start to finish.** Load the model, run a generation loop with the KV cache, return text. Check the output matches `model.generate` with greedy decoding.
 - [ ] **M2. Many requests, taking turns.** Add the waiting queue and the scheduler loop. Each step gives one token to each running request, one model call per request. Requests can join and leave mid-flight.
 - [ ] **M3. True batching.** One model call per step for all running requests. Handle requests of different lengths with padding and attention masks. Compare throughput with M2.
 - [ ] **M4. A real server.** HTTP API, streaming, the KV budget with admission control, and a metrics page.
@@ -237,9 +237,29 @@ dakghar/
 
 ## Built with
 
-- Python 3.11 or newer
+- Python 3.11 or 3.12 (PyTorch has no Intel-Mac builds for newer Pythons)
 - PyTorch and HuggingFace Transformers, for the model itself
 - FastAPI and Uvicorn, for the HTTP layer
+
+## Development
+
+Dependencies are managed with [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync                      # create .venv with all dependencies
+uv run pytest                # all tests (downloads distilgpt2 on first run)
+uv run pytest -m "not slow"  # skip the tests that load the model
+uv run ruff check . && uv run ruff format --check .
+```
+
+PyTorch no longer publishes builds for Intel Macs, so on those machines `uv sync` installs an older stack (PyTorch 2.2.2, Transformers 4.57). To test against the current stack, use the CPU-only Docker image:
+
+```bash
+docker build -t dakghar .
+docker run --rm -v dakghar-hf:/root/.cache/huggingface dakghar
+```
+
+CI runs the linters and the full test suite in that image on every pull request.
 
 ## How the code is written
 

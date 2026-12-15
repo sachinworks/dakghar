@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dakghar LLD</title>
+<meta name="description" content="Low-level design of dakghar: data model, algorithms, tensor shapes, thread contracts and tests.">
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --text: #1d1f23; --muted: #5d636e;
+  --border: #e2ded4; --accent: #b4441c; --accent-soft: #f7e4da;
+  --t1: #2c6e9b; --t1-soft: #e3eef6; --t2: #3b7a4b; --t2-soft: #e3f0e6;
+  --warn: #9a6a00; --warn-soft: #fbf0d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171a; --surface: #1d2024; --surface-2: #24282d; --text: #e6e4df; --muted: #9ba1ab;
+    --border: #33373d; --accent: #e47a52; --accent-soft: #3a261e;
+    --t1: #6fb0dc; --t1-soft: #1c2b37; --t2: #7cc28d; --t2-soft: #1d2e22;
+    --warn: #e0b04a; --warn-soft: #33290f;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171a; --surface: #1d2024; --surface-2: #24282d; --text: #e6e4df; --muted: #9ba1ab;
+  --border: #33373d; --accent: #e47a52; --accent-soft: #3a261e;
+  --t1: #6fb0dc; --t1-soft: #1c2b37; --t2: #7cc28d; --t2-soft: #1d2e22;
+  --warn: #e0b04a; --warn-soft: #33290f;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
+code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 4px; }
+pre { background: var(--surface-2); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; border: 1px solid var(--border); }
+pre code { background: none; padding: 0; }
+a { color: var(--accent); }
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
+nav.toc { position: sticky; top: 24px; align-self: start; font-size: 14px; }
+nav.toc .label { text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; }
+nav.toc li { margin: 2px 0; }
+nav.toc a { color: var(--muted); text-decoration: none; display: block; padding: 3px 8px; border-left: 2px solid transparent; }
+nav.toc a:hover { color: var(--text); border-left-color: var(--accent); }
+header.doc { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 12px; }
+.eyebrow { color: var(--accent); font-weight: 600; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+h1 { font-size: 34px; line-height: 1.2; margin: 6px 0 10px; }
+h2 { font-size: 23px; margin: 48px 0 12px; padding-top: 8px; }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+.lede { color: var(--muted); font-size: 18px; margin: 0; max-width: 62ch; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pill { font-size: 12px; border: 1px solid var(--border); background: var(--surface); padding: 3px 10px; border-radius: 999px; color: var(--muted); }
+p, li { max-width: 72ch; }
+.table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; font-size: 13px; }
+tr:last-child td { border-bottom: none; }
+figure { margin: 18px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+figure svg { width: 100%; height: auto; display: block; }
+figcaption { color: var(--muted); font-size: 13.5px; margin-top: 10px; }
+.callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 14px 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.card h4 { margin: 0 0 6px; font-size: 15px; }
+.card p, .card ul { margin: 0; font-size: 14.5px; color: var(--muted); }
+.card ul { padding-left: 18px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.tag.hand { background: var(--accent-soft); color: var(--accent); }
+.tag.draft { background: var(--t1-soft); color: var(--t1); }
+ol.flow { counter-reset: f; list-style: none; padding: 0; }
+ol.flow li { counter-increment: f; position: relative; padding: 6px 0 6px 40px; }
+ol.flow li::before { content: counter(f); position: absolute; left: 0; top: 6px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+.timeline { display: grid; gap: 10px; margin: 14px 0; }
+.ms { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.ms .id { font-weight: 700; color: var(--accent); font-size: 20px; }
+.ms h4 { margin: 0 0 4px; font-size: 15px; }
+.ms p { margin: 0; font-size: 14.5px; color: var(--muted); }
+/* SVG theming */
+svg text { fill: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+svg .sub { fill: var(--muted); font-size: 12px; }
+svg .lbl { fill: var(--muted); font-size: 12px; }
+svg .box { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+svg .acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .th1 { fill: var(--t1-soft); stroke: var(--t1); stroke-width: 1.5; }
+svg .th2 { fill: var(--t2-soft); stroke: var(--t2); stroke-width: 1.5; }
+svg .panel { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 6 5; }
+svg .edge { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+svg .edge.dash { stroke-dasharray: 5 4; }
+svg .edge.hot { stroke: var(--accent); }
+svg { color: var(--muted); }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 60px; gap: 8px; }
+  nav.toc { position: static; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface); }
+  h1 { font-size: 28px; }
+}
+.tag.decided { background: var(--t2-soft); color: var(--t2); }
+.tag.proposal { background: var(--warn-soft); color: var(--warn); }
+svg .pad { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 3 3; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <div class="label">Low-level design</div>
+  <ol>
+    <li><a href="#conventions">1. Conventions</a></li>
+    <li><a href="#layout">2. Package layout</a></li>
+    <li><a href="#request">3. request.py</a></li>
+    <li><a href="#sampling">4. sampling.py</a></li>
+    <li><a href="#engine">5. engine.py</a></li>
+    <li><a href="#scheduler">6. scheduler.py</a></li>
+    <li><a href="#runner">7. runner.py</a></li>
+    <li><a href="#server">8. server.py</a></li>
+    <li><a href="#sequence">9. End-to-end sequence</a></li>
+    <li><a href="#concurrency">10. Concurrency contract</a></li>
+    <li><a href="#errors">11. Errors and edge cases</a></li>
+    <li><a href="#tests">12. Test plan</a></li>
+    <li><a href="#bench">13. Benchmark client</a></li>
+  </ol>
+  <p style="margin-top:16px"><a href="hld.html">&larr; High-level design</a></p>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="eyebrow">dakghar · Low-level design</div>
+  <h1>Modules, algorithms and contracts</h1>
+  <p class="lede">What each file holds, the exact shapes that pass between them, the step loop in code, and how the two threads stay out of each other's way.</p>
+  <div class="meta">
+    <span class="pill">Source: ARCHITECTURE.md + package stubs</span>
+    <span class="pill">Model constants: distilgpt2</span>
+    <span class="pill">Branch: m1-one-request</span>
+  </div>
+</header>
+
+<section id="conventions">
+<h2>1. Conventions</h2>
+<p>Most of this design comes straight from <code>ARCHITECTURE.md</code> and the stubs in <code>dakghar/</code>. Where those leave a detail open, this page fills it in and marks it:</p>
+<p><span class="tag decided">Decided</span> stated in ARCHITECTURE.md or the stubs. &nbsp; <span class="tag proposal">Proposal</span> a suggested detail for the hand-written or drafted code, open to change.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Constant (distilgpt2)</th><th>Value</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td>Layers <code>n_layer</code></td><td>6</td><td>Length of a request's KV list</td></tr>
+<tr><td>Heads <code>n_head</code></td><td>12</td><td>KV tensor dim 0</td></tr>
+<tr><td>Head size <code>head_dim</code></td><td>64</td><td>KV tensor dim 2</td></tr>
+<tr><td>Context length <code>n_positions</code></td><td>1,024</td><td>Server rejects <code>prompt + max_tokens</code> above it</td></tr>
+<tr><td>Vocab</td><td>50,257</td><td>Logits length</td></tr>
+<tr><td>EOS id</td><td>50,256 (<code>&lt;|endoftext|&gt;</code>)</td><td>Finish reason <code>stop</code></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="layout">
+<h2>2. Package layout and dependencies</h2>
+<pre><code>dakghar/
+  request.py     Request, Status                      ← imported by everything
+  sampling.py    sample()                             ← torch only
+  engine.py      Engine                               ← request, torch, transformers
+  scheduler.py   Scheduler, Stats                     ← request, engine (type), sampling
+  runner.py      Runner                               ← scheduler, prometheus_client, threading, asyncio
+  server.py      FastAPI app, CLI entry point         ← runner, engine (tokenizer), fastapi
+bench/measure.py                                      ← httpx only
+tests/  test_sampling.py  test_engine.py  test_scheduler.py  test_server.py</code></pre>
+<p>Imports only point downward in that list. <code>scheduler.py</code> must never import <code>threading</code> beyond its inbox lock, <code>asyncio</code>, FastAPI or Prometheus. <span class="tag decided">Decided</span></p>
+</section>
+
+<section id="request">
+<h2>3. <code>request.py</code>: the record</h2>
+<p>One <code>Request</code> per client request. It is created on the event loop, handed over once through <code>submit()</code>, and from then on only the engine thread writes to it.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Set by</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td><code>str</code></td><td>server</td><td><code>cmpl-&lt;uuid4 hex&gt;</code> <span class="tag proposal">Proposal</span></td></tr>
+<tr><td><code>prompt_ids</code></td><td><code>list[int]</code></td><td>server</td><td>Tokenized on the event loop</td></tr>
+<tr><td><code>max_tokens</code>, <code>temperature</code>, <code>top_p</code>, <code>seed</code></td><td>int, float, float, int | None</td><td>server</td><td>Validated before submit</td></tr>
+<tr><td><code>on_token</code>, <code>on_finish</code></td><td>callables</td><td>runner</td><td>Called on the engine thread. Default no-ops make the scheduler testable alone</td></tr>
+<tr><td><code>status</code></td><td><code>Status</code></td><td>scheduler</td><td><code>WAITING → RUNNING → FINISHED</code></td></tr>
+<tr><td><code>output_ids</code></td><td><code>list[int]</code></td><td>scheduler</td><td>Every sampled token, EOS included</td></tr>
+<tr><td><code>finish_reason</code></td><td><code>"stop" | "length" | "abort"</code></td><td>scheduler</td><td>Set once</td></tr>
+<tr><td><code>kv</code></td><td>engine's KV type</td><td>engine</td><td>None until prefill; None again after <code>free()</code></td></tr>
+<tr><td><code>generator</code></td><td><code>torch.Generator</code></td><td>scheduler</td><td>Seeded on admit from <code>seed</code>, or from OS entropy if None <span class="tag proposal">Proposal</span></td></tr>
+<tr><td><code>arrival_time</code>, <code>first_token_time</code></td><td>monotonic seconds</td><td>constructor, scheduler</td><td>TTFT = difference</td></tr>
+<tr><td><code>reserved_tokens</code></td><td>property</td><td>—</td><td><code>len(prompt_ids) + max_tokens</code></td></tr>
+</tbody></table></div>
+
+<h3>State machine</h3>
+<figure>
+<svg viewBox="0 0 900 215" role="img" aria-label="Request states: submit leads to WAITING; WAITING goes to RUNNING when it fits the budget; RUNNING loops on decode steps and goes to FINISHED on stop, length or abort; WAITING can also go directly to FINISHED on abort.">
+  <defs>
+    <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <circle cx="40" cy="100" r="8" fill="currentColor"/>
+  <rect class="box" x="100" y="72" width="170" height="56" rx="28"/>
+  <text x="185" y="105" text-anchor="middle" font-weight="600" font-size="14">WAITING</text>
+  <rect class="th2" x="400" y="72" width="170" height="56" rx="28"/>
+  <text x="485" y="105" text-anchor="middle" font-weight="600" font-size="14">RUNNING</text>
+  <rect class="acc" x="700" y="72" width="170" height="56" rx="28"/>
+  <text x="785" y="105" text-anchor="middle" font-weight="600" font-size="14">FINISHED</text>
+  <circle cx="785" cy="192" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+  <circle cx="785" cy="192" r="5" fill="currentColor"/>
+
+  <path class="edge" d="M48,100 L98,100" marker-end="url(#a1)"/>
+  <text class="lbl" x="72" y="90" text-anchor="middle">submit</text>
+  <path class="edge" d="M270,100 L398,100" marker-end="url(#a1)"/>
+  <text class="lbl" x="334" y="88" text-anchor="middle">fits budget</text>
+  <text class="lbl" x="334" y="120" text-anchor="middle">prefill · 1st token</text>
+  <path class="edge" d="M570,100 L698,100" marker-end="url(#a1)"/>
+  <text class="lbl" x="634" y="88" text-anchor="middle">stop · length</text>
+  <text class="lbl" x="634" y="120" text-anchor="middle">abort</text>
+  <path class="edge dash" d="M185,72 C185,26 785,26 785,70" marker-end="url(#a1)"/>
+  <text class="lbl" x="485" y="20" text-anchor="middle">abort while waiting (nothing reserved)</text>
+  <path class="edge" d="M455,128 C440,182 530,182 515,130" marker-end="url(#a1)"/>
+  <text class="lbl" x="485" y="200" text-anchor="middle">decode step · one token</text>
+  <path class="edge" d="M785,128 L785,181" marker-end="url(#a1)"/>
+  <text class="lbl" x="775" y="160" text-anchor="end">KV freed · budget returned</text>
+</svg>
+<figcaption>A request admitted with <code>max_tokens = 1</code>, or whose first token is EOS, goes RUNNING → FINISHED in the same step without ever being decoded.</figcaption>
+</figure>
+</section>
+
+<section id="sampling">
+<h2>4. <code>sampling.py</code></h2>
+<pre><code>sample(logits: Tensor[vocab], temperature: float, top_p: float,
+       generator: torch.Generator | None = None) -> int</code></pre>
+<p>Pure function on one row. No knowledge of requests or the model. <span class="tag decided">Decided</span></p>
+<pre><code>def sample(logits, temperature, top_p, generator=None):
+    if temperature == 0:
+        return int(torch.argmax(logits))                 # greedy, ties go to lowest id
+
+    probs = torch.softmax(logits.float() / temperature, dim=-1)
+
+    if top_p &lt; 1.0:
+        sorted_p, order = torch.sort(probs, descending=True)
+        before = torch.cumsum(sorted_p, dim=-1) - sorted_p   # mass strictly before each token
+        sorted_p[before &gt;= top_p] = 0.0                      # always keeps the top token
+        probs = torch.zeros_like(probs).scatter(0, order, sorted_p)
+        probs = probs / probs.sum()
+
+    return int(torch.multinomial(probs, 1, generator=generator))</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Case</th><th>Behaviour</th></tr></thead>
+<tbody>
+<tr><td><code>temperature == 0</code></td><td>Argmax; <code>top_p</code> and generator ignored</td></tr>
+<tr><td><code>top_p == 1</code></td><td>No cut, plain weighted pick</td></tr>
+<tr><td>Very small <code>top_p</code></td><td>Only the top token survives, equivalent to greedy</td></tr>
+<tr><td>Same seed, same logits</td><td>Same token regardless of batch-mates, because each request owns its generator</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="engine">
+<h2>5. <code>engine.py</code></h2>
+<h3>5.1 The KV type</h3>
+<pre><code>KV = list[tuple[Tensor, Tensor]]   # one (key, value) per layer
+                                   # each [heads, length, head_dim], no batch dim</code></pre>
+<p>Invariant before any decode: <code>length == len(prompt_ids) + len(output_ids) - 1</code>. The last sampled token is not yet in the cache; the next decode call feeds it in. <span class="tag decided">Decided</span> (shape) · <span class="tag proposal">Proposal</span> (invariant as a test assertion)</p>
+<p>All conversion to and from Transformers' cache object lives in two private functions, so only they change if the API differs from expectations:</p>
+<pre><code>def _to_hf(kvs: list[KV] (stacked to [B, H, L, D] per layer)) -> DynamicCache
+def _from_hf(cache) -> list[tuple[Tensor, Tensor]]        # [B, H, L, D] per layer</code></pre>
+<div class="callout"><strong>Confirmed in M1.</strong> Both supported Transformers versions return a <code>DynamicCache</code> whose <code>layers[i].keys</code> / <code>.values</code> are <code>[B, H, L, D]</code>, built with <code>cache.update(k, v, layer)</code>. 5.x names it <code>cache</code> on the way in and out, 4.57 (Intel Macs) <code>past_key_values</code>; <code>Engine._forward</code> picks the name once from the model's signature. Details in <code>NOTES.md</code>.</div>
+
+<h3>5.2 Construction</h3>
+<pre><code>Engine(model_name="distilgpt2", device="cpu")
+    self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+    self.model = AutoModelForCausalLM.from_pretrained(model_name).to(device).eval()
+    self.eos_id = self.tokenizer.eos_token_id
+    self.max_context = self.model.config.n_positions
+# every public method runs under torch.inference_mode()</code></pre>
+
+<h3>5.3 Prefill</h3>
+<pre><code>def prefill(self, request) -> Tensor[vocab]:
+    ids = torch.tensor([request.prompt_ids])                       # [1, P]
+    out = self.model(input_ids=ids, use_cache=True)
+    request.kv = [(k[0], v[0]) for k, v in _from_hf(out.past_key_values)]   # [H, P, D]
+    return out.logits[0, -1]</code></pre>
+<p>Batch size 1, whole prompt, one call per admitted request. Not batched. <span class="tag decided">Decided</span></p>
+
+<h3>5.4 Decode, turns (M2)</h3>
+<pre><code>def decode_step_turns(self, requests) -> list[Tensor[vocab]]:
+    result = []
+    for r in requests:
+        L = r.kv[0][0].shape[1]
+        out = self.model(input_ids=torch.tensor([[r.output_ids[-1]]]),
+                         past_key_values=_to_hf([r.kv]),
+                         position_ids=torch.tensor([[L]]), use_cache=True)
+        r.kv = [(k[0], v[0]) for k, v in _from_hf(out.past_key_values)]  # length L + 1
+        result.append(out.logits[0, -1])
+    return result</code></pre>
+
+<h3>5.5 Decode, batched (M3)</h3>
+<p>Running requests have caches of different lengths <code>L_i</code>. With <code>L = max(L_i)</code>:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Input</th><th>Shape</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td><code>past_key_values</code></td><td><code>[B, H, L, D]</code> per layer</td><td>Each cache padded with zeros on the <strong>left</strong></td></tr>
+<tr><td><code>input_ids</code></td><td><code>[B, 1]</code></td><td>Each request's last token</td></tr>
+<tr><td><code>attention_mask</code></td><td><code>[B, L + 1]</code></td><td>0 over padding, 1 elsewhere</td></tr>
+<tr><td><code>position_ids</code></td><td><code>[B, 1]</code></td><td><code>L_i</code> per request (GPT-2 positions are learned and absolute)</td></tr>
+</tbody></table></div>
+<figure>
+<svg viewBox="0 0 900 260" role="img" aria-label="Three requests with cache lengths 3, 5 and 2, left-padded to 5, each with a new token appended on the right, with matching attention masks and position ids.">
+  <text class="lbl" x="275" y="36" text-anchor="middle">cache, left-padded to L = 5</text>
+  <text class="lbl" x="423" y="36" text-anchor="middle">new</text>
+  <text class="lbl" x="470" y="36">attention_mask [L + 1]</text>
+  <text class="lbl" x="720" y="36">position_ids</text>
+
+  <text x="20" y="83" font-size="13" font-weight="600">req A</text><text class="sub" x="72" y="83">L = 3</text>
+  <rect class="pad" x="150" y="60" width="46" height="36" rx="4"/><rect class="pad" x="200" y="60" width="46" height="36" rx="4"/>
+  <rect class="th2" x="250" y="60" width="46" height="36" rx="4"/><rect class="th2" x="300" y="60" width="46" height="36" rx="4"/><rect class="th2" x="350" y="60" width="46" height="36" rx="4"/>
+  <rect class="acc" x="400" y="60" width="46" height="36" rx="4"/>
+  <text x="470" y="83" font-family="ui-monospace, Menlo, monospace" font-size="14">0 0 1 1 1 1</text>
+  <text x="720" y="83" font-family="ui-monospace, Menlo, monospace" font-size="14">3</text>
+
+  <text x="20" y="133" font-size="13" font-weight="600">req B</text><text class="sub" x="72" y="133">L = 5</text>
+  <rect class="th2" x="150" y="110" width="46" height="36" rx="4"/><rect class="th2" x="200" y="110" width="46" height="36" rx="4"/>
+  <rect class="th2" x="250" y="110" width="46" height="36" rx="4"/><rect class="th2" x="300" y="110" width="46" height="36" rx="4"/><rect class="th2" x="350" y="110" width="46" height="36" rx="4"/>
+  <rect class="acc" x="400" y="110" width="46" height="36" rx="4"/>
+  <text x="470" y="133" font-family="ui-monospace, Menlo, monospace" font-size="14">1 1 1 1 1 1</text>
+  <text x="720" y="133" font-family="ui-monospace, Menlo, monospace" font-size="14">5</text>
+
+  <text x="20" y="183" font-size="13" font-weight="600">req C</text><text class="sub" x="72" y="183">L = 2</text>
+  <rect class="pad" x="150" y="160" width="46" height="36" rx="4"/><rect class="pad" x="200" y="160" width="46" height="36" rx="4"/>
+  <rect class="pad" x="250" y="160" width="46" height="36" rx="4"/><rect class="th2" x="300" y="160" width="46" height="36" rx="4"/><rect class="th2" x="350" y="160" width="46" height="36" rx="4"/>
+  <rect class="acc" x="400" y="160" width="46" height="36" rx="4"/>
+  <text x="470" y="183" font-family="ui-monospace, Menlo, monospace" font-size="14">0 0 0 1 1 1</text>
+  <text x="720" y="183" font-family="ui-monospace, Menlo, monospace" font-size="14">2</text>
+
+  <rect class="pad" x="150" y="222" width="18" height="18" rx="3"/><text class="lbl" x="176" y="236">zero padding</text>
+  <rect class="th2" x="280" y="222" width="18" height="18" rx="3"/><text class="lbl" x="306" y="236">cached K/V</text>
+  <rect class="acc" x="400" y="222" width="18" height="18" rx="3"/><text class="lbl" x="426" y="236">new token's K/V, appended by the model</text>
+</svg>
+<figcaption>Padding goes on the left because the model appends the new key and value on the right, so every request's real tokens stay contiguous with its new one.</figcaption>
+</figure>
+<pre><code>def decode_step_batched(self, requests) -> list[Tensor[vocab]]:
+    lens = [r.kv[0][0].shape[1] for r in requests]
+    B, L = len(requests), max(lens)
+    past = []
+    for layer in range(n_layer):
+        K = torch.zeros(B, H, L, D); V = torch.zeros(B, H, L, D)
+        for i, r in enumerate(requests):
+            k, v = r.kv[layer]
+            K[i, :, L - lens[i]:] = k
+            V[i, :, L - lens[i]:] = v
+        past.append((K, V))
+    mask = torch.zeros(B, L + 1, dtype=torch.long)
+    for i, n in enumerate(lens):
+        mask[i, L - n:] = 1
+    out = self.model(input_ids=torch.tensor([[r.output_ids[-1]] for r in requests]),
+                     past_key_values=_to_hf(past), attention_mask=mask,
+                     position_ids=torch.tensor([[n] for n in lens]), use_cache=True)
+    for i, r in enumerate(requests):                       # slice each row back
+        r.kv = [(k[i, :, -(lens[i] + 1):].clone(), v[i, :, -(lens[i] + 1):].clone())
+                for k, v in _from_hf(out.past_key_values)]
+    return [out.logits[i, -1] for i in range(B)]</code></pre>
+<p>This copies every cache on every step, on purpose: it is the cost a block-based KV pool removes. Optional M3b keeps the stacked tensors between steps and rebuilds only on join or leave. <span class="tag decided">Decided</span></p>
+<p><code>.clone()</code> on the slice matters: without it each request's view keeps the whole batched tensor alive. <span class="tag proposal">Proposal</span></p>
+
+<h3>5.6 Free and the test helper</h3>
+<pre><code>def free(self, request):      request.kv = None
+def generate(self, prompt_ids, max_tokens) -> list[int]:     # M1 helper, greedy only
+    r = Request(id="gen", prompt_ids=prompt_ids, max_tokens=max_tokens)
+    r.output_ids.append(sample(self.prefill(r), 0, 1))
+    while len(r.output_ids) &lt; max_tokens and r.output_ids[-1] != self.eos_id:
+        r.output_ids.append(sample(self.decode_step_turns([r])[0], 0, 1))
+    return r.output_ids</code></pre>
+</section>
+
+<section id="scheduler">
+<h2>6. <code>scheduler.py</code></h2>
+<h3>6.1 State</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Attribute</th><th>Type</th><th>Touched by</th></tr></thead>
+<tbody>
+<tr><td><code>_lock</code></td><td><code>threading.Lock</code></td><td>Any thread; guards only the next two</td></tr>
+<tr><td><code>_inbox</code></td><td><code>list[Request]</code></td><td>Appended by <code>submit</code>, swapped out by <code>_drain</code></td></tr>
+<tr><td><code>_pending_aborts</code></td><td><code>set[str]</code></td><td>Added by <code>abort</code>, swapped out by <code>_drain</code></td></tr>
+<tr><td><code>waiting</code></td><td><code>collections.deque[Request]</code></td><td>Engine thread only</td></tr>
+<tr><td><code>running</code></td><td><code>list[Request]</code></td><td>Engine thread only</td></tr>
+<tr><td><code>reserved</code></td><td><code>int</code> tokens</td><td>Engine thread only</td></tr>
+<tr><td><code>budget</code>, <code>batched</code>, <code>engine</code></td><td>config</td><td>Read-only after init</td></tr>
+</tbody></table></div>
+<p>The inbox is a plain list swapped under a lock rather than a <code>queue.Queue</code>, so draining is one atomic swap and aborts share the same lock. <span class="tag proposal">Proposal</span></p>
+
+<h3>6.2 Cross-thread entry points</h3>
+<pre><code>def submit(self, request):
+    with self._lock:
+        self._inbox.append(request)
+
+def abort(self, request_id):
+    with self._lock:
+        self._pending_aborts.add(request_id)</code></pre>
+
+<h3>6.3 <code>step()</code></h3>
+<pre><code>def step(self) -> bool:
+    finished = []
+
+    # 1. Drain: the only part that touches shared state
+    with self._lock:
+        new, self._inbox = self._inbox, []
+        aborts, self._pending_aborts = self._pending_aborts, set()
+    self.waiting.extend(new)
+    for r in list(self.waiting):
+        if r.id in aborts:
+            self.waiting.remove(r); self._finish(r, "abort", finished)
+    for r in self.running:
+        if r.id in aborts:
+            self._finish(r, "abort", finished)
+
+    # 2. Admit: strict FCFS, stop at the first that does not fit
+    to_decode = [r for r in self.running if r.status is Status.RUNNING]
+    admitted = 0
+    while self.waiting and self.reserved + self.waiting[0].reserved_tokens &lt;= self.budget:
+        r = self.waiting.popleft()
+        self.reserved += r.reserved_tokens
+        r.status = Status.RUNNING
+        r.generator = _make_generator(r.seed)
+        self.running.append(r)
+        self._emit(r, sample(self.engine.prefill(r), r.temperature, r.top_p, r.generator), finished)
+        admitted += 1
+
+    # 3. Decode: only requests that were running before this step
+    if to_decode:
+        decode = self.engine.decode_step_batched if self.batched else self.engine.decode_step_turns
+        for r, logits in zip(to_decode, decode(to_decode)):
+            self._emit(r, sample(logits, r.temperature, r.top_p, r.generator), finished)
+
+    # 4. Clean up
+    for r in finished:
+        if r in self.running:
+            self.running.remove(r)
+            self.reserved -= r.reserved_tokens
+            self.engine.free(r)
+        r.on_finish(r.finish_reason)
+
+    return bool(new or aborts or admitted or to_decode or finished)</code></pre>
+<pre><code>def _emit(self, r, token, finished):
+    r.output_ids.append(token)
+    if r.first_token_time is None:
+        r.first_token_time = time.monotonic()
+    r.on_token(token)
+    if token == self.engine.eos_id:            self._finish(r, "stop", finished)
+    elif len(r.output_ids) &gt;= r.max_tokens:    self._finish(r, "length", finished)
+
+def _finish(self, r, reason, finished):
+    if r.status is not Status.FINISHED:
+        r.status, r.finish_reason = Status.FINISHED, reason
+        finished.append(r)</code></pre>
+<p>EOS is appended to <code>output_ids</code> and passed to <code>on_token</code>; the server's detokeniser skips special tokens so it produces no text. This keeps the scheduler unaware of text and lets <code>test_engine</code> compare against <code>model.generate</code>, which includes EOS. <span class="tag proposal">Proposal</span></p>
+
+<h3>6.4 Invariants (asserted in tests)</h3>
+<ul>
+  <li><code>0 &lt;= reserved &lt;= budget</code> after every step, and <code>reserved == sum(r.reserved_tokens for r in running)</code>.</li>
+  <li>Every request in <code>running</code> has status RUNNING and a non-None <code>kv</code>; every finished request has <code>kv is None</code>.</li>
+  <li><code>on_finish</code> is called exactly once per request.</li>
+  <li>A request admitted in step <em>n</em> receives exactly one token in step <em>n</em> (from prefill).</li>
+  <li>Order of admission equals order of submission.</li>
+</ul>
+
+<h3>6.5 <code>stats()</code></h3>
+<pre><code>Stats(running=len(self.running), waiting=len(self.waiting),
+      reserved_tokens=self.reserved, budget_tokens=self.budget)</code></pre>
+<p>Called by the runner on the engine thread after each step, so it needs no lock. Requests still in the inbox are not counted as waiting until the next drain.</p>
+</section>
+
+<section id="runner">
+<h2>7. <code>runner.py</code></h2>
+<p>All threading and all Prometheus code lives here, so the scheduler stays a plain class. <span class="tag decided">Decided</span> The shape below is a <span class="tag proposal">Proposal</span>.</p>
+<pre><code>class Runner:
+    def __init__(self, scheduler, metrics): ...
+    def start(self):     threading.Thread(target=self._loop, name="engine", daemon=True).start()
+    def stop(self):      self._stop.set(); self._wake.set()
+
+    def submit(self, request):  self.scheduler.submit(request); self._wake.set()
+    def abort(self, request_id): self.scheduler.abort(request_id); self._wake.set()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            self._wake.clear()                  # clear first, so a submit during step() is not lost
+            worked = self.scheduler.step()
+            self._update_gauges(self.scheduler.stats())
+            if not worked:
+                self._wake.wait(timeout=0.5)</code></pre>
+<h3>The bridge</h3>
+<pre><code>def attach(self, request, loop, queue):
+    def on_token(token):                         # engine thread
+        if len(request.output_ids) == 1:
+            metrics.ttft.observe(request.first_token_time - request.arrival_time)
+            metrics.prompt_tokens.inc(len(request.prompt_ids))
+        metrics.generation_tokens.inc()
+        _post(loop, queue, ("token", token))
+    def on_finish(reason):
+        _post(loop, queue, ("finish", reason))
+    request.on_token, request.on_finish = on_token, on_finish
+
+def _post(loop, queue, item):
+    try:
+        loop.call_soon_threadsafe(queue.put_nowait, item)
+    except RuntimeError:                         # loop closed during shutdown
+        pass</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Metric</th><th>Updated where</th></tr></thead>
+<tbody>
+<tr><td><code>num_requests_running</code>, <code>num_requests_waiting</code></td><td><code>_update_gauges</code> after each step</td></tr>
+<tr><td><code>kv_cache_usage_perc</code></td><td><code>_update_gauges</code>: <code>reserved_tokens / budget_tokens</code></td></tr>
+<tr><td><code>time_to_first_token_seconds</code></td><td>First <code>on_token</code> per request</td></tr>
+<tr><td><code>generation_tokens_total</code></td><td>Every <code>on_token</code></td></tr>
+<tr><td><code>prompt_tokens_total</code></td><td>First <code>on_token</code> per request (prefill done)</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="server">
+<h2>8. <code>server.py</code></h2>
+<h3>8.1 Start-up</h3>
+<p>Parse flags, <code>torch.set_num_threads(--torch-threads)</code>, build <code>Engine</code>, <code>Scheduler(engine, kv_budget_tokens, batched=(batching == "batched"))</code>, <code>Runner</code>; start the runner in FastAPI's lifespan, stop it on shutdown; <code>uvicorn.run</code>. <code>/health</code> returns 503 until the engine is built, 200 after.</p>
+
+<h3>8.2 Validation, before queuing</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Check</th><th>Response</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td><code>prompt_tokens + max_tokens &gt; kv_budget_tokens</code></td><td>400</td><td><span class="tag decided">Decided</span></td></tr>
+<tr><td><code>prompt_tokens + max_tokens &gt; 1024</code> (context length)</td><td>400</td><td><span class="tag decided">Decided</span></td></tr>
+<tr><td>Empty prompt, or prompt given as a list</td><td>400</td><td><span class="tag proposal">Proposal</span></td></tr>
+<tr><td><code>max_tokens &lt; 1</code>; <code>temperature</code> outside [0, 2]; <code>top_p</code> outside (0, 1]</td><td>400 (Pydantic)</td><td><span class="tag proposal">Proposal</span></td></tr>
+<tr><td><code>model</code> differs from the served model</td><td>404, as OpenAI does</td><td><span class="tag proposal">Proposal</span></td></tr>
+</tbody></table></div>
+<p>Defaults follow OpenAI: <code>max_tokens = 16</code>, <code>temperature = 1</code>, <code>top_p = 1</code>, <code>stream = false</code>.</p>
+
+<h3>8.3 Handler</h3>
+<pre><code>@app.post("/v1/completions")
+async def completions(body: CompletionRequest, http: fastapi.Request):
+    ids = tokenizer.encode(body.prompt)
+    validate(body, ids)                                   # raises HTTPException
+    req = Request(id=f"cmpl-{uuid4().hex}", prompt_ids=ids, max_tokens=body.max_tokens,
+                  temperature=body.temperature, top_p=body.top_p, seed=body.seed)
+    queue = asyncio.Queue()
+    runner.attach(req, asyncio.get_running_loop(), queue)
+    runner.submit(req)
+    if body.stream:
+        return StreamingResponse(sse(req, queue, body), media_type="text/event-stream")
+    return await collect(req, queue)                      # one JSON body at the end
+
+async def sse(req, queue, body):
+    detok, done = Detokenizer(tokenizer), False
+    try:
+        while True:
+            kind, value = await queue.get()
+            if kind == "token":
+                if text := detok.push(value):
+                    yield event(chunk(req.id, text, finish_reason=None))
+            else:
+                yield event(chunk(req.id, detok.flush(), finish_reason=value))
+                if body.stream_options and body.stream_options.include_usage:
+                    yield event(usage_chunk(req.id, len(req.prompt_ids), detok.count))
+                yield "data: [DONE]\n\n"
+                done = True
+                return
+    finally:
+        if not done:
+            runner.abort(req.id)                          # client went away</code></pre>
+<p>When the client disconnects, Starlette cancels the generator; the <code>finally</code> block aborts the request, which is dropped at the start of the next step with its budget returned. <span class="tag decided">Decided</span> (behaviour)</p>
+
+<h3>8.4 Incremental detokenising</h3>
+<pre><code>class Detokenizer:
+    def __init__(self, tok): self.tok, self.ids, self.sent = tok, [], 0
+    @property
+    def count(self): return len(self.ids)
+    def push(self, token_id) -> str:
+        self.ids.append(token_id)
+        text = self.tok.decode(self.ids, skip_special_tokens=True)
+        if text.endswith("�"):        # half a UTF-8 character: hold back
+            return ""
+        new, self.sent = text[self.sent:], len(text)
+        return new
+    def flush(self) -> str:                # at finish, send whatever is left
+        text = self.tok.decode(self.ids, skip_special_tokens=True)
+        new, self.sent = text[self.sent:], len(text)
+        return new</code></pre>
+<p>Decoding the whole list each time is O(n²) in output length; at <code>max_tokens</code> ≤ 1,024 on a small model it is noise next to the model call.</p>
+
+<h3>8.5 Wire format</h3>
+<pre><code>data: {"id":"cmpl-…","object":"text_completion","created":1764633600,"model":"distilgpt2",
+       "choices":[{"index":0,"text":" nine","logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cmpl-…", …, "choices":[{"index":0,"text":"","logprobs":null,"finish_reason":"length"}]}
+
+data: {"id":"cmpl-…", …, "choices":[],
+       "usage":{"prompt_tokens":6,"completion_tokens":30,"total_tokens":36}}
+
+data: [DONE]</code></pre>
+<p>Non-streaming returns one object with the full <code>text</code>, <code>finish_reason</code> and <code>usage</code>. <code>/v1/models</code> returns <code>{"object":"list","data":[{"id":"distilgpt2","object":"model","owned_by":"dakghar"}]}</code>.</p>
+</section>
+
+<section id="sequence">
+<h2>9. End-to-end sequence: one streaming request</h2>
+<figure>
+<svg viewBox="0 0 900 690" role="img" aria-label="Sequence: client posts to server; server validates and submits; runner calls step; scheduler drains and admits, calls engine prefill, samples, calls on_token; runner posts to the queue; server sends SSE. Later steps decode. On finish, scheduler calls on_finish, server sends final chunk and DONE. On disconnect, server calls abort.">
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <rect x="172" y="12" width="156" height="666" rx="10" fill="var(--t1-soft)" opacity="0.6"/>
+  <rect x="360" y="12" width="525" height="666" rx="10" fill="var(--t2-soft)" opacity="0.6"/>
+  <text class="lbl" x="250" y="672" text-anchor="middle">Thread 1 · event loop</text>
+  <text class="lbl" x="622" y="672" text-anchor="middle">Thread 2 · engine</text>
+
+  <rect class="box" x="20" y="22" width="120" height="36" rx="6"/><text x="80" y="45" text-anchor="middle" font-weight="600" font-size="13">Client</text>
+  <rect class="th1" x="190" y="22" width="120" height="36" rx="6"/><text x="250" y="45" text-anchor="middle" font-weight="600" font-size="13">server.py</text>
+  <rect class="th2" x="390" y="22" width="120" height="36" rx="6"/><text x="450" y="45" text-anchor="middle" font-weight="600" font-size="13">runner.py</text>
+  <rect class="th2" x="570" y="22" width="120" height="36" rx="6"/><text x="630" y="45" text-anchor="middle" font-weight="600" font-size="13">scheduler.py</text>
+  <rect class="th2" x="750" y="22" width="120" height="36" rx="6"/><text x="810" y="45" text-anchor="middle" font-weight="600" font-size="13">engine.py</text>
+  <g stroke="var(--border)" stroke-width="1.5" stroke-dasharray="4 4">
+    <line x1="80" y1="58" x2="80" y2="650"/><line x1="250" y1="58" x2="250" y2="650"/>
+    <line x1="450" y1="58" x2="450" y2="650"/><line x1="630" y1="58" x2="630" y2="650"/><line x1="810" y1="58" x2="810" y2="650"/>
+  </g>
+
+  <path class="edge" d="M80,95 L248,95" marker-end="url(#a3)"/><text class="lbl" x="165" y="87" text-anchor="middle">POST /v1/completions</text>
+  <text class="lbl" x="258" y="125">validate · tokenize · attach</text>
+  <path class="edge hot" d="M250,155 L628,155" marker-end="url(#a3)"/><text class="lbl" x="440" y="147" text-anchor="middle">runner.submit → scheduler.submit (inbox)</text>
+  <path class="edge" d="M450,190 L628,190" marker-end="url(#a3)"/><text class="lbl" x="540" y="182" text-anchor="middle">step()</text>
+  <text class="lbl" x="638" y="220">drain · admit · reserve</text>
+  <path class="edge" d="M630,250 L808,250" marker-end="url(#a3)"/><text class="lbl" x="720" y="242" text-anchor="middle">prefill(request)</text>
+  <path class="edge dash" d="M810,280 L632,280" marker-end="url(#a3)"/><text class="lbl" x="720" y="272" text-anchor="middle">logits [vocab]</text>
+  <text class="lbl" x="638" y="310">sample → token</text>
+  <path class="edge" d="M630,340 L452,340" marker-end="url(#a3)"/><text class="lbl" x="540" y="332" text-anchor="middle">on_token(token)</text>
+  <path class="edge hot" d="M450,370 L252,370" marker-end="url(#a3)"/><text class="lbl" x="350" y="362" text-anchor="middle">call_soon_threadsafe</text>
+  <path class="edge" d="M250,400 L82,400" marker-end="url(#a3)"/><text class="lbl" x="165" y="392" text-anchor="middle">data: {text}</text>
+
+  <rect x="372" y="420" width="505" height="88" rx="6" fill="none" stroke="var(--muted)" stroke-width="1"/>
+  <text class="lbl" x="380" y="436" font-weight="600">loop · every later step</text>
+  <path class="edge" d="M630,458 L808,458" marker-end="url(#a3)"/><text class="lbl" x="720" y="450" text-anchor="middle">decode_step_*(running)</text>
+  <path class="edge dash" d="M810,488 L632,488" marker-end="url(#a3)"/><text class="lbl" x="720" y="480" text-anchor="middle">logits per request</text>
+  <text class="lbl" x="386" y="470">then sample, on_token,</text>
+  <text class="lbl" x="386" y="486">bridge, SSE as above</text>
+
+  <path class="edge" d="M630,535 L452,535" marker-end="url(#a3)"/><text class="lbl" x="540" y="527" text-anchor="middle">on_finish(reason) · KV freed</text>
+  <path class="edge hot" d="M450,562 L252,562" marker-end="url(#a3)"/><text class="lbl" x="350" y="554" text-anchor="middle">("finish", reason)</text>
+  <path class="edge" d="M250,590 L82,590" marker-end="url(#a3)"/><text class="lbl" x="165" y="582" text-anchor="middle">final · usage · [DONE]</text>
+
+  <path class="edge dash hot" d="M250,630 L628,630" marker-end="url(#a3)"/><text class="lbl" x="440" y="622" text-anchor="middle">if the client disconnects: abort(id)</text>
+</svg>
+<figcaption>Red arrows cross the thread boundary. Note that the runner's callbacks run on the engine thread even though they post to the event loop.</figcaption>
+</figure>
+</section>
+
+<section id="concurrency">
+<h2>10. Concurrency contract</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>State</th><th>Written on</th><th>Read on</th><th>Protection</th></tr></thead>
+<tbody>
+<tr><td><code>_inbox</code>, <code>_pending_aborts</code></td><td>Event loop (and tests)</td><td>Engine</td><td><code>_lock</code></td></tr>
+<tr><td><code>waiting</code>, <code>running</code>, <code>reserved</code></td><td>Engine</td><td>Engine</td><td>None needed: single owner</td></tr>
+<tr><td><code>Request</code> fields after submit</td><td>Engine</td><td>Engine (server keeps its own counts)</td><td>Ownership handed over by <code>submit</code></td></tr>
+<tr><td>Per-request <code>asyncio.Queue</code></td><td>Event loop, via <code>call_soon_threadsafe</code></td><td>Event loop</td><td>asyncio is single-threaded</td></tr>
+<tr><td>Prometheus metrics</td><td>Engine</td><td>Event loop (<code>/metrics</code>)</td><td><code>prometheus_client</code> is thread-safe</td></tr>
+<tr><td>Runner <code>_wake</code>, <code>_stop</code></td><td>Both</td><td>Engine</td><td><code>threading.Event</code></td></tr>
+<tr><td>Tokenizer</td><td>—</td><td>Event loop only</td><td>Engine never decodes text</td></tr>
+</tbody></table></div>
+<div class="callout">The server must not read <code>req.output_ids</code> or <code>req.status</code> after <code>submit</code>; the engine thread may be mutating them. Everything it needs arrives through the queue.</div>
+</section>
+
+<section id="errors">
+<h2>11. Errors and edge cases</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Situation</th><th>Handling</th></tr></thead>
+<tbody>
+<tr><td>Client disconnects mid-stream</td><td><code>abort(id)</code>; dropped at next drain; budget returned; <code>on_finish("abort")</code> posts to a queue nobody reads, which is harmless</td></tr>
+<tr><td>Abort for a request already finished or unknown</td><td>Id ignored at drain</td></tr>
+<tr><td>Request bigger than the budget</td><td>400 at the server; otherwise it would sit at the head for ever and block everyone (FCFS)</td></tr>
+<tr><td>Head of queue does not fit yet</td><td>Waits; nothing behind it is admitted (head-of-line blocking, on purpose)</td></tr>
+<tr><td><code>max_tokens = 1</code></td><td>Finished in the admit phase from the prefill token; never decoded</td></tr>
+<tr><td>Long prompt admitted</td><td>Running requests stall for that prefill. Not fixed; measured in M5</td></tr>
+<tr><td>Exception inside <code>step()</code></td><td>Runner logs the traceback, finishes every in-flight request with <code>abort</code> so clients are not left hanging, and keeps looping <span class="tag proposal">Proposal</span></td></tr>
+<tr><td>Shutdown while streaming</td><td>Runner stops; <code>_post</code> swallows <code>RuntimeError</code> from a closed loop</td></tr>
+<tr><td>Greedy near-tie between batched and turns</td><td>Logits compared with tolerance 1e-4; a flipped token is recorded, not treated as a bug, if the top two were within tolerance</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="tests">
+<h2>12. Test plan</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>File</th><th>Milestone</th><th>Cases</th></tr></thead>
+<tbody>
+<tr><td><code>test_sampling.py</code></td><td>M1</td><td>Argmax at T = 0; softmax at T = 1 and T = 0.5 on a 3-4 element hand-computed vector; top-p cut keeps exactly the expected set; tiny top-p equals greedy; same seed gives same token; empirical frequencies over many draws within tolerance</td></tr>
+<tr><td><code>test_engine.py</code></td><td>M1, M3</td><td>Token ids identical to <code>model.generate(do_sample=False)</code> over several prompts; KV length invariant after prefill and each decode; batched logits match turn logits within 1e-4 for requests of different lengths; <code>free</code> clears <code>kv</code></td></tr>
+<tr><td><code>test_scheduler.py</code></td><td>M2, M4</td><td>Fake engine with fixed logits. Join mid-flight; leave mid-flight; EOS gives <code>stop</code>; <code>max_tokens</code> gives <code>length</code>; budget never exceeded; head-of-line waits even when a later request fits; abort while waiting and while running both return budget; <code>on_finish</code> exactly once; step returns False when idle</td></tr>
+<tr><td><code>test_server.py</code></td><td>M4</td><td>FastAPI test client with a fake engine. 400 for over-budget and over-context; non-streaming body shape; SSE chunk order ending in <code>[DONE]</code>; <code>include_usage</code> counts; detokeniser holds back a split multi-byte character; <code>/health</code>, <code>/v1/models</code>, <code>/metrics</code> names</td></tr>
+</tbody></table></div>
+<p>The fake engine implements <code>prefill</code>, both decode steps and <code>free</code>, returns logits whose argmax is a scripted token per request, and records call counts so tests can assert "one call per request" for turns and "one call per step" for batched.</p>
+</section>
+
+<section id="bench">
+<h2>13. Benchmark client: <code>bench/measure.py</code></h2>
+<pre><code>python bench/measure.py --url http://localhost:8000 --concurrency 1,2,4,8,16 \
+    --max-tokens 128 --requests-per-level 64 --prompts bench/prompts.txt</code></pre>
+<ul>
+  <li><code>httpx.AsyncClient</code>, streaming, with <code>stream_options.include_usage = true</code> and <code>temperature = 0</code>.</li>
+  <li>Keeps exactly N requests in flight: a semaphore of size N, a new request started as each finishes.</li>
+  <li>Per request: send time, first non-empty chunk time (TTFT), end time, <code>completion_tokens</code> from usage.</li>
+  <li>Per level: total tokens / wall time, median and p90 TTFT, median per-request tokens/s.</li>
+  <li>Records machine, CPU count, <code>--torch-threads</code>, and versions of torch, transformers and the server, alongside the numbers.</li>
+  <li>Same script, unchanged, against vLLM.</li>
+</ul>
+</section>
+</main>
+</div>
+</body>
+</html>

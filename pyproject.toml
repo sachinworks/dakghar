@@ -4,19 +4,40 @@ version = "0.0.1"
 description = "A tiny continuous-batching LLM inference server, written to learn how vLLM works."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11"
+authors = [{ name = "Sachin Kr. Rajput" }]
+keywords = ["llm", "inference", "continuous-batching", "kv-cache", "vllm", "education"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.11,<3.13"
 dependencies = [
-    "torch",
-    "transformers",
+    # PyTorch stopped publishing Intel-Mac wheels at 2.2.2, and Transformers 5.x needs
+    # torch >= 2.6. Intel Macs get the last stack that runs there; everything else gets 5.x.
+    "torch>=2.6; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "transformers>=5; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "transformers>=4.57,<5; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "fastapi",
     "uvicorn",
     "prometheus-client",
 ]
 
+[project.urls]
+Repository = "https://github.com/sachinworks/dakghar"
+Issues = "https://github.com/sachinworks/dakghar/issues"
+
 [dependency-groups]
 dev = [
     "pytest",
     "httpx",
+    "ruff",
 ]
 
 [build-system]
@@ -25,3 +46,27 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: loads the real distilgpt2 model"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # import order
+    "B",       # bugbear
+    "UP",      # pyupgrade
+    "SIM",     # simplify
+    "RUF",     # ruff-specific
+]
+
+[tool.uv]
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
