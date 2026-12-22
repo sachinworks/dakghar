@@ -37,6 +37,36 @@ The post office opens at 9:30 a.m. on Monday, Sept. 11.
 
 ## M2. Many requests, taking turns
 
+Done 2026-12-22. `scheduler.py` (`submit`, `step`, and the drain/admit/decode/clean-up parts) was written with an AI coding assistant at the author's request, not by hand as the README plans, as in M1.
+
+**Proof.** `python -m dakghar.scheduler` submits a long request, runs four steps, then submits a short one. The short one is admitted between steps, takes turns with the long one, and finishes first:
+
+```
+step   3  long      257  ' a'
+step   4  short     257  ' a'
+step   4  long       13  '.'
+step   5  long       76  'm'
+step   5  short    2415  ' woman'
+...
+step   8  short      13  '.'
+step   8  short  finished (length)
+step   9  long       11  ','
+...
+step  14  long    50256  '<|endoftext|>'
+step  14  long   finished (stop)
+```
+
+`tests/test_scheduler.py` has 14 tests on a fake engine whose logits follow a script per request (join mid-flight, leave mid-flight, EOS from prefill and from decode, `max_tokens` 1, submits from 50 threads, seeded output independent of neighbours) and one slow test: two interleaved requests on distilgpt2 give the same tokens as `Engine.generate` run alone. 49 tests pass.
+
+**Decisions made while writing it.**
+
+- A request admitted in a step is not decoded in that step. Prefill already gave it a token, so `step()` snapshots `running` before admitting and decodes only that snapshot. Each request gets at most one token per step.
+- Admission runs before decode, so a joining request's first token comes out ahead of the others' tokens in the same step (step 4 above).
+- The inbox is a `queue.SimpleQueue`. It is the only thing two threads touch; `waiting` and `running` belong to the engine thread.
+- A finished request stays in `running` until the clean-up at the end of the step, so `free` and `on_finish` happen in one place, once.
+- `batched` now defaults to `False`. `True` would call `decode_step_batched`, which raises until M3.
+- `abort()` and `stats()` still raise `NotImplementedError`; they come with the KV budget in M4.
+
 ## M3. True batching
 
 ## M4. A real server
