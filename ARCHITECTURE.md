@@ -92,7 +92,7 @@ Only step 1 touches anything shared between threads. Everything after it is sing
 
 ## The engine
 
-**Own KV type.** A request's cache is a list with one `(key, value)` pair per layer, each of shape `[heads, length, head_dim]`, with no batch dimension. Conversion to and from whatever HuggingFace expects happens in one place. The pinned version is transformers 5.x, which passes caches as `Cache` objects, not the older tuples; check the exact shape of that API first thing in M1, because it has changed between versions.
+**Own KV type.** A request's cache is a list with one `(key, value)` pair per layer, each of shape `[heads, length, head_dim]`, with no batch dimension. Conversion to and from whatever HuggingFace expects happens in one place. Transformers 5.x is used everywhere except Intel Macs, which are held at 4.57 because PyTorch stopped building for them at 2.2.2 and 5.x needs 2.6 (see `pyproject.toml`). Both versions pass caches as a `DynamicCache` whose `layers[i].keys` / `.values` are `[batch, heads, length, head_dim]`, built from tensors with `cache.update(key, value, layer_idx)`. The conversion functions use only that shared surface. Details are in `NOTES.md`, M1.
 
 **Prefill.** One model call per admitted request, batch size 1, over the whole prompt. Keep the cache, return the logits at the last position.
 
@@ -181,5 +181,5 @@ Each milestone ends with its proof from the README. Tests are written before or 
 | The HuggingFace cache API differs from what the M3 design assumes | M1, step 1 | Inspect it before writing any engine code. Only the conversion functions should depend on it |
 | Batched and unbatched logits differ in the last decimal places, and a near-tie flips a greedy token | M3 | Compare logits with a tolerance as well as tokens. If a token differs, check whether the top two logits were within the tolerance, and record it |
 | Batching shows little gain on CPU with a model this small | M3 | Not a failure. Report the number, and vary `--torch-threads` to see why |
-| vLLM needs a Linux GPU machine, and this is an Apple silicon laptop | M5 | Decide where vLLM will run. Run dakghar on that same machine too, or the two columns cannot be compared |
+| vLLM needs a Linux GPU machine, and the development laptop is an Intel Mac | M5 | Decide where vLLM will run. Run dakghar on that same machine too, or the two columns cannot be compared |
 | Greedy distilgpt2 stops early on some prompts, so runs produce uneven token counts | M5 | Choose benchmark prompts that run to `max_tokens`, and always compute rates from reported usage |
