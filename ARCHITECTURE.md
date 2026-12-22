@@ -127,7 +127,7 @@ This copies every request's whole cache on every step. That cost is deliberate i
 
 **Metrics.** `prometheus_client` gauges, counters and one histogram, named as in the README. The runner updates them from `scheduler.stats()` after each step, so the scheduler never imports Prometheus.
 
-**Flags.** `--model`, `--kv-budget-tokens`, `--port`, `--batching turns|batched`, `--torch-threads`. The batching flag is what lets one benchmark script fill both throughput columns.
+**Flags.** `--model`, `--kv-budget-tokens`, `--host`, `--port`, `--batching turns|batched` (default `batched`), `--torch-threads`. The batching flag is what lets one benchmark script fill both throughput columns.
 
 ## Decisions
 
