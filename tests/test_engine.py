@@ -4,10 +4,12 @@ These load the real distilgpt2, so they are marked slow. Run only fast tests wit
 `pytest -m "not slow"`.
 """
 
+import copy
+
 import pytest
 import torch
 
-from dakghar.engine import Engine, _from_hf, _to_hf
+from dakghar.engine import Engine, _from_hf, _pad_left, _to_hf
 from dakghar.request import Request
 from dakghar.sampling import sample
 
@@ -146,3 +148,93 @@ def test_cache_conversion_round_trip():
 def test_complete_returns_text(engine):
     text = engine.complete("The post office opens at", max_tokens=10)
     assert isinstance(text, str) and text
+
+
+# M3: batched decode.
+
+BATCH_PROMPTS = [
+    "Hi",
+    "The quick brown fox jumps over the lazy",
+    "Dakghar means",
+    "In 1969, the first person to walk on the moon was",
+]
+
+
+def _prefilled(engine, prompts):
+    requests = []
+    for i, p in enumerate(prompts):
+        r = Request(id=str(i), prompt_ids=engine.tokenizer.encode(p), max_tokens=10)
+        r.output_ids.append(sample(engine.prefill(r), 0, 1.0))
+        requests.append(r)
+    return requests
+
+
+def _twin(r):
+    """A copy that shares the (never modified in place) KV tensors but not output_ids."""
+    twin = copy.copy(r)
+    twin.output_ids = list(r.output_ids)
+    return twin
+
+
+def test_batched_matches_turns_over_several_steps(engine):
+    # Logits are around -100 here, so 1e-3 absolute is about 1e-5 relative. Measured
+    # differences are up to ~2e-4; see NOTES.md, M3.
+    requests = _prefilled(engine, BATCH_PROMPTS)
+    for _ in range(6):
+        turns = [_twin(r) for r in requests]
+        batched = [_twin(r) for r in requests]
+        turn_logits = engine.decode_step_turns(turns)
+        batch_logits = engine.decode_step_batched(batched)
+        for a, b, lt, lb in zip(turns, batched, turn_logits, batch_logits, strict=True):
+            torch.testing.assert_close(lb, lt, atol=1e-3, rtol=0)
+            assert int(lb.argmax()) == int(lt.argmax())
+            for (ka, va), (kb, vb) in zip(a.kv, b.kv, strict=True):
+                assert ka.shape == kb.shape
+                torch.testing.assert_close(kb, ka, atol=1e-4, rtol=0)
+                torch.testing.assert_close(vb, va, atol=1e-4, rtol=0)
+        for r, a, logits in zip(requests, turns, turn_logits, strict=True):
+            r.kv = a.kv
+            r.output_ids.append(sample(logits, 0, 1.0))
+
+
+def test_batched_greedy_tokens_match_generate(engine):
+    requests = _prefilled(engine, BATCH_PROMPTS)
+    for _ in range(9):
+        for r, logits in zip(requests, engine.decode_step_batched(requests), strict=True):
+            r.output_ids.append(sample(logits, 0, 1.0))
+    for r in requests:
+        assert r.output_ids == engine.generate(r.prompt_ids, max_tokens=10)
+
+
+def test_batched_cache_is_unpadded_and_owns_its_memory(engine):
+    requests = _prefilled(engine, BATCH_PROMPTS)
+    engine.decode_step_batched(requests)
+    for r in requests:
+        length = len(r.prompt_ids) + len(r.output_ids) - 1 + 1  # one token was fed in
+        for k, v in r.kv:
+            assert k.shape == v.shape == (12, length, 64)
+            # Not a view into the batch: the storage holds only this request's cache.
+            assert k.untyped_storage().nbytes() == k.numel() * k.element_size()
+
+
+def test_batched_of_one_matches_turns(engine):
+    (r,) = _prefilled(engine, ["Requests arrive like letters"])
+    a, b = _twin(r), _twin(r)
+    torch.testing.assert_close(
+        engine.decode_step_batched([b])[0], engine.decode_step_turns([a])[0], atol=1e-3, rtol=0
+    )
+
+
+def test_batched_empty_and_before_prefill(engine):
+    assert engine.decode_step_batched([]) == []
+    with pytest.raises(ValueError):
+        engine.decode_step_batched([Request(id="t", prompt_ids=[1, 2, 3], max_tokens=1)])
+
+
+def test_pad_left():
+    t = torch.arange(6.0).reshape(1, 3, 2)
+    padded = _pad_left(t, 5)
+    assert padded.shape == (1, 5, 2)
+    assert torch.equal(padded[:, :2], torch.zeros(1, 2, 2))
+    assert torch.equal(padded[:, 2:], t)
+    assert torch.equal(_pad_left(t, 3), t)

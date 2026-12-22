@@ -130,8 +130,8 @@ layers x heads x numbers per head x 2 (key and value) x bytes per number
 Each milestone is one working session and ends with something that runs.
 
 - [x] **M1. One request, start to finish.** Load the model, run a generation loop with the KV cache, return text. Check the output matches `model.generate` with greedy decoding.
-- [ ] **M2. Many requests, taking turns.** Add the waiting queue and the scheduler loop. Each step gives one token to each running request, one model call per request. Requests can join and leave mid-flight.
-- [ ] **M3. True batching.** One model call per step for all running requests. Handle requests of different lengths with padding and attention masks. Compare throughput with M2.
+- [x] **M2. Many requests, taking turns.** Add the waiting queue and the scheduler loop. Each step gives one token to each running request, one model call per request. Requests can join and leave mid-flight.
+- [x] **M3. True batching.** One model call per step for all running requests. Handle requests of different lengths with padding and attention masks. Compare throughput with M2.
 - [ ] **M4. A real server.** HTTP API, streaming, the KV budget with admission control, and a metrics page.
 - [ ] **M5. Measure and compare.** Run the benchmark at 1, 2, 4, 8 and 16 concurrent requests. Run the same script against real vLLM. Then read the matching parts of vLLM's source and write up the differences.
 
@@ -228,6 +228,7 @@ dakghar/
     sampling.py        temperature, top-p, weighted pick
     server.py          HTTP API, streaming, metrics
   bench/
+    decode_timing.py   one decode step, turns vs batched, no HTTP (M3)
     measure.py         timing client for any OpenAI-compatible server
   tests/
     test_engine.py     matches the reference implementation
