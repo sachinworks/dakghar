@@ -132,7 +132,7 @@ Each milestone is one working session and ends with something that runs.
 - [x] **M1. One request, start to finish.** Load the model, run a generation loop with the KV cache, return text. Check the output matches `model.generate` with greedy decoding.
 - [x] **M2. Many requests, taking turns.** Add the waiting queue and the scheduler loop. Each step gives one token to each running request, one model call per request. Requests can join and leave mid-flight.
 - [x] **M3. True batching.** One model call per step for all running requests. Handle requests of different lengths with padding and attention masks. Compare throughput with M2.
-- [ ] **M4. A real server.** HTTP API, streaming, the KV budget with admission control, and a metrics page.
+- [x] **M4. A real server.** HTTP API, streaming, the KV budget with admission control, and a metrics page.
 - [ ] **M5. Measure and compare.** Run the benchmark at 1, 2, 4, 8 and 16 concurrent requests. Run the same script against real vLLM. Then read the matching parts of vLLM's source and write up the differences.
 
 ### What "done" means for each
@@ -156,9 +156,9 @@ A small subset of the OpenAI API, so existing clients and benchmark scripts work
 | GET | `/metrics` | Counters in Prometheus text format |
 | GET | `/health` | Returns 200 when the model is loaded |
 
-Supported request fields: `model`, `prompt`, `max_tokens`, `temperature`, `top_p`, `stream`, `seed`.
+Supported request fields: `model`, `prompt`, `max_tokens`, `temperature`, `top_p`, `stream`, `stream_options.include_usage`, `seed`. Defaults follow OpenAI: `max_tokens` 16, `temperature` 1.
 
-Planned usage:
+Usage:
 
 ```bash
 python -m dakghar.server --model distilgpt2 --kv-budget-tokens 4096 --port 8000
@@ -166,6 +166,24 @@ python -m dakghar.server --model distilgpt2 --kv-budget-tokens 4096 --port 8000
 curl http://localhost:8000/v1/completions \
   -H "Content-Type: application/json" \
   -d '{"model": "distilgpt2", "prompt": "The post office opens at", "max_tokens": 30, "temperature": 0}'
+```
+
+```json
+{"id": "cmpl-...", "object": "text_completion", "model": "distilgpt2",
+ "choices": [{"index": 0, "text": " 9:30 a.m. on Monday, Sept. 11.", "logprobs": null, "finish_reason": "stop"}],
+ "usage": {"prompt_tokens": 5, "completion_tokens": 15, "total_tokens": 20}}
+```
+
+Add `"stream": true` for server-sent events, one per piece of new text, ending in `data: [DONE]`. Other flags: `--batching turns|batched` (default `batched`), `--torch-threads`, `--host`.
+
+Under load, `/metrics` shows the queue form when the KV budget is full. Twelve requests of 5 + 120 tokens against `--kv-budget-tokens 512`, which fits four at a time:
+
+```
+t= 1.5s  running=4  waiting=8  kv=0.97
+t= 9.5s  running=4  waiting=4  kv=0.97
+t=12.5s  running=4  waiting=1  kv=0.97
+t=18.5s  running=3  waiting=0  kv=0.73
+after    running=0  waiting=0  kv=0
 ```
 
 ## Metrics
@@ -226,6 +244,8 @@ dakghar/
     engine.py          model loading, prefill, decode step, KV caches
     scheduler.py       waiting queue, admission, the step loop
     sampling.py        temperature, top-p, weighted pick
+    request.py         the Request record and its states
+    runner.py          the engine thread, the bridge to asyncio, metrics
     server.py          HTTP API, streaming, metrics
   bench/
     decode_timing.py   one decode step, turns vs batched, no HTTP (M3)
@@ -233,6 +253,7 @@ dakghar/
   tests/
     test_engine.py     matches the reference implementation
     test_scheduler.py  join and leave mid-flight, budget respected
+    test_server.py     the API, streaming, metrics and disconnects on a fake engine
     test_sampling.py   softmax and top-p on known numbers
 ```
 

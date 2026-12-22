@@ -1,17 +1,21 @@
-"""Waiting queue, admission, and the step loop.
+"""Waiting queue, admission against the KV budget, and the step loop.
 
-See ARCHITECTURE.md, "Request lifecycle". One step() does four things in order:
+See ARCHITECTURE.md, "Request lifecycle" and "Admission and the KV budget". One step()
+does four things in order:
 
-1. Drain: move new requests from the thread-safe inbox to the waiting deque.
-2. Admit: prefill each waiting request, sample and emit its first token.
+1. Drain: move new requests from the thread-safe inbox to the waiting deque, and apply
+   pending aborts.
+2. Admit: while the head of the waiting deque fits in the free budget, reserve
+   prompt_tokens + max_tokens for it, prefill, and emit its first token.
 3. Decode: one token for each request that was already running before this step.
-4. Clean up: free finished requests' KV caches and call on_finish.
+4. Clean up: free finished requests' KV caches, return their reservations, and call
+   on_finish.
 
-Only the inbox is shared between threads. Everything else is touched by the engine
-thread alone, so it needs no locks.
+Only the inbox and the abort queue are shared between threads. Everything else is touched
+by the engine thread alone, so it needs no locks.
 
-There is no KV budget yet: every waiting request is admitted at the next step. The
-budget, abort() and stats() arrive in M4.
+Admission is first come, first served. If the head of the queue does not fit, nothing
+behind it is admitted, even a request that would fit.
 """
 
 import argparse
@@ -37,32 +41,50 @@ class Stats:
 
 class Scheduler:
     def __init__(self, engine: Engine, kv_budget_tokens: int = 4096, batched: bool = False):
+        if kv_budget_tokens < 1:
+            raise ValueError(f"kv_budget_tokens must be >= 1, got {kv_budget_tokens}")
         self.engine = engine
-        self.kv_budget_tokens = kv_budget_tokens  # not enforced until M4
+        self.kv_budget_tokens = kv_budget_tokens
         self.batched = batched
         self._inbox: queue.SimpleQueue[Request] = queue.SimpleQueue()
+        self._aborts: queue.SimpleQueue[str] = queue.SimpleQueue()
         self.waiting: deque[Request] = deque()
         self.running: list[Request] = []
+        self.reserved_tokens = 0
+        self._aborted_waiting: list[Request] = []
 
     def submit(self, request: Request) -> None:
-        """Hand a request to the scheduler. Safe to call from any thread."""
+        """Hand a request to the scheduler. Safe to call from any thread.
+
+        A request that could never fit, even with the budget empty, is refused here: in the
+        queue it would block everyone behind it for ever.
+        """
+        if request.reserved_tokens > self.kv_budget_tokens:
+            raise ValueError(
+                f"request {request.id}: prompt + max_tokens = {request.reserved_tokens} "
+                f"exceeds the KV budget of {self.kv_budget_tokens} tokens"
+            )
         self._inbox.put(request)
 
     def abort(self, request_id: str) -> None:
-        """Ask for a request to be dropped at the next step. Safe to call from any thread."""
-        raise NotImplementedError("M4")
+        """Ask for a request to be dropped at the next step. Safe to call from any thread.
+
+        Unknown or already finished IDs are ignored.
+        """
+        self._aborts.put(request_id)
 
     def step(self) -> bool:
         """Drain, admit, decode, clean up. Returns False when there was nothing to do."""
         self._drain()
         if not self.waiting and not self.running:
+            self._clean_up()  # requests aborted before they were ever admitted
             return False
 
         # Requests running before this step get a decode. Those admitted below already
         # got their first token from prefill, so they wait for the next step.
-        to_decode = list(self.running)
+        to_decode = [r for r in self.running if r.status is Status.RUNNING]
 
-        while self.waiting:
+        while self.waiting and self._fits(self.waiting[0]):
             self._admit(self.waiting.popleft())
 
         if to_decode:
@@ -76,7 +98,13 @@ class Scheduler:
         return True
 
     def stats(self) -> Stats:
-        raise NotImplementedError("M4")
+        """Counts for the metrics page. Call on the engine thread, between steps."""
+        return Stats(
+            running=len(self.running),
+            waiting=len(self.waiting),
+            reserved_tokens=self.reserved_tokens,
+            budget_tokens=self.kv_budget_tokens,
+        )
 
     # The parts of a step.
 
@@ -85,20 +113,49 @@ class Scheduler:
             try:
                 self.waiting.append(self._inbox.get_nowait())
             except queue.Empty:
+                break
+        while True:
+            try:
+                self._apply_abort(self._aborts.get_nowait())
+            except queue.Empty:
+                break
+
+    def _apply_abort(self, request_id: str) -> None:
+        for request in self.waiting:
+            if request.id == request_id:
+                self.waiting.remove(request)
+                # Never admitted, so it holds no budget and no cache. Clean-up still calls
+                # its on_finish, so every request is finished in one place.
+                self._aborted_waiting.append(request)
+                request.finish_reason = "abort"
+                request.status = Status.FINISHED
                 return
+        for request in self.running:
+            if request.id == request_id and request.status is Status.RUNNING:
+                request.finish_reason = "abort"
+                request.status = Status.FINISHED
+                return
+
+    def _fits(self, request: Request) -> bool:
+        return self.reserved_tokens + request.reserved_tokens <= self.kv_budget_tokens
 
     def _admit(self, request: Request) -> None:
         if request.seed is not None:
             request.generator = torch.Generator().manual_seed(request.seed)
+        self.reserved_tokens += request.reserved_tokens
         request.status = Status.RUNNING
         self.running.append(request)
         self._emit(request, self._sample(request, self.engine.prefill(request)))
 
     def _clean_up(self) -> None:
+        for request in self._aborted_waiting:
+            request.on_finish(request.finish_reason)
+        self._aborted_waiting = []
         still_running = []
         for request in self.running:
             if request.status is Status.FINISHED:
                 self.engine.free(request)
+                self.reserved_tokens -= request.reserved_tokens
                 request.on_finish(request.finish_reason)
             else:
                 still_running.append(request)

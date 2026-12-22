@@ -102,4 +102,45 @@ Turns stays flat at about 30 tokens/s whatever the load: it is one request's spe
 
 Review notes for drafted code (`request.py`, `runner.py`, `server.py`): what was kept, what was rejected, and why.
 
+Done 2026-12-22. The KV budget, `abort()` and `stats()` in `scheduler.py`, plus `runner.py` and `server.py`, were written with an AI coding assistant at the author's request. The scheduler part was meant to be by hand. The line-by-line review the README asks for is still the author's to do; the notes below are what came up while writing and testing it.
+
+**Proof.** With `python -m dakghar.server --kv-budget-tokens 512`, the README's `curl` returns `" 9:30 a.m. on Monday, Sept. 11."`, the same text as M1's CLI. Twelve concurrent requests of 5 + 120 tokens, sampled from `/metrics` every half second:
+
+```
+t= 1.5s  running=4  waiting=8  kv=0.97   (four fit: 4 x ~125 = ~496 of 512)
+t= 9.5s  running=4  waiting=4  kv=0.97
+t=12.5s  running=4  waiting=1  kv=0.97
+t=18.5s  running=3  waiting=0  kv=0.73
+t=19.5s  running=2  waiting=0  kv=0.48
+after    running=0  waiting=0  kv=0
+```
+
+Mean time to first token over that run was 7.1 s (14 requests, including two earlier single ones): most of it is time spent waiting for budget. M5 measures it properly. A streaming client that hangs up after 1.5 s of a 400-token request is aborted: within a second running is back to 0, usage to 0, and only one more token was generated after the hang-up.
+
+`tests/test_server.py` has 23 tests on a fake engine and a byte-level fake tokenizer; `test_scheduler.py` has 8 more for the budget and abort. 88 tests pass.
+
+**The scheduler.**
+
+- The budget is checked only at admission, against the worst case. A request's reservation comes back at clean-up, at the end of the step it finishes in, so a waiting request is admitted at the next step, not the same one. (A test first assumed the same step.)
+- A request bigger than the whole budget is refused in `submit()` with `ValueError`, not just by the server. Otherwise any other caller could block the queue for ever.
+- Aborts go through their own thread-safe queue and are applied after the inbox is drained, so an abort sent straight after a submit still finds the request. A waiting request that is aborted never prefills and holds no budget; it is finished in clean-up like the rest, so `on_finish` is called in one place.
+- Unknown and already finished IDs are ignored, since a client can disconnect after its request finished.
+
+**The runner.**
+
+- One thread calls `step()`. When `step()` says there is nothing to do, it waits on an `Event` (50 ms timeout) that `submit()` and `abort()` set. Clearing the event after the wait cannot lose a request, because `step()` drains the inbox right after.
+- Callbacks become `loop.call_soon_threadsafe(queue.put_nowait, ...)` items. `asyncio.Queue` is not thread-safe, so the put must run on the loop.
+- The metrics live in their own `CollectorRegistry` per runner, so tests can make many. `prometheus_client` accepts the colon in `dakghar:...` names; counters get `_total` added on export.
+- Time to first token, prompt tokens and generated tokens are counted in the token callback, on the engine thread. Gauges are set from `stats()` after every step, idle steps included, so they fall back to 0.
+- If `step()` raises, the thread records the error, finishes every live request with reason `"error"` so no handler waits for ever, and stops. `/health` then returns 503 and new requests get 503. Rejected: keeping the loop going after an error, since a broken engine would fail every step in a tight loop.
+
+**The server.**
+
+- Validation errors are answered with 400 and an OpenAI-style `{"error": ...}` body, not FastAPI's default 422, as OpenAI and vLLM do. An unknown `model` is 404.
+- `completion_tokens` counts EOS when the model produces it, as vLLM does, so it can be one more than the visible text suggests.
+- Streaming detokenises the whole output each time and holds back while the text ends in U+FFFD. The byte-level fake tokenizer makes this testable: "✉" is three tokens, and the stream sends it once, whole. At the end, `flush()` sends whatever is left even if it is an incomplete character.
+- Disconnects: for a stream, Starlette cancels the generator and its `finally` aborts. A non-streaming handler is not cancelled when the client goes, so it waits on its queue with a 0.5 s timeout and checks `is_disconnected()` between waits; a gone client gets 499 (never seen by anyone) and an abort.
+- `--batching` defaults to `batched`, since M3 showed it is never meaningfully slower.
+- One test bug worth remembering: the fake engine's logits were 10 for the scripted token and 0 elsewhere, which at the API's default temperature of 1 leaves about a 1% chance per token of something else. Tests failed one run in three. The fake now uses -1e9 for every other token.
+
 ## M5. Measure and compare

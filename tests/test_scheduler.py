@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from dakghar.request import Request, Status
-from dakghar.scheduler import Scheduler
+from dakghar.scheduler import Scheduler, Stats
 
 VOCAB = 10
 EOS = 9
@@ -287,6 +287,143 @@ def test_seeded_output_does_not_depend_on_neighbours():
     alone = tokens(with_neighbours=False)
     assert alone == tokens(with_neighbours=True)
     assert len(set(alone)) > 1  # it really sampled
+
+
+# M4: the KV budget, abort and stats. make() gives prompts of 3 tokens, so a request
+# reserves 3 + max_tokens.
+
+
+def test_budget_is_never_exceeded_and_all_finish():
+    import random
+
+    rng = random.Random(0)
+    scripts = {f"r{i}": [1] * 20 for i in range(40)}
+    engine = FakeEngine(scripts)
+    scheduler = Scheduler(engine, kv_budget_tokens=40)
+    requests = [make(f"r{i}", max_tokens=rng.randint(1, 20)) for i in range(40)]
+    peak = 0
+    for i, request in enumerate(requests):
+        scheduler.submit(request)
+        if i % 3 == 0:
+            scheduler.step()
+            peak = max(peak, scheduler.reserved_tokens)
+            assert scheduler.reserved_tokens == sum(r.reserved_tokens for r in scheduler.running)
+    while scheduler.step():
+        peak = max(peak, scheduler.reserved_tokens)
+        assert scheduler.reserved_tokens <= 40
+
+    assert peak <= 40
+    assert peak > 20  # the budget was actually used, not just respected
+    assert all(r.status is Status.FINISHED and r.finish_reason == "length" for r in requests)
+    assert scheduler.reserved_tokens == 0
+
+
+def test_head_of_line_waits_and_blocks_smaller_requests_behind_it():
+    engine = FakeEngine({"a": [1] * 7, "big": [2] * 7, "small": [3]})
+    scheduler = Scheduler(engine, kv_budget_tokens=12)
+    scheduler.submit(make("a", max_tokens=7))  # reserves 10
+    scheduler.step()
+    scheduler.submit(make("big", max_tokens=7))  # needs 10, 2 free
+    scheduler.submit(make("small", max_tokens=1))  # needs 4: does not fit either
+    scheduler.step()
+
+    assert [r.id for r in scheduler.running] == ["a"]
+    assert [r.id for r in scheduler.waiting] == ["big", "small"]
+    assert scheduler.stats() == Stats(running=1, waiting=2, reserved_tokens=10, budget_tokens=12)
+
+    while scheduler.running and scheduler.running[0].id == "a":
+        scheduler.step()
+    # a's budget comes back at clean-up, so big is admitted at the next step. small
+    # (4 more) still does not fit next to it.
+    assert scheduler.reserved_tokens == 0
+    scheduler.step()
+    assert [r.id for r in scheduler.running] == ["big"]
+    assert [r.id for r in scheduler.waiting] == ["small"]
+    run_to_end(scheduler)
+    prefills = [ids[0] for kind, ids in engine.calls if kind == "prefill"]
+    assert prefills == ["a", "big", "small"]
+
+
+def test_submit_refuses_a_request_bigger_than_the_whole_budget():
+    scheduler = Scheduler(FakeEngine({}), kv_budget_tokens=10)
+    with pytest.raises(ValueError, match="KV budget"):
+        scheduler.submit(make("a", max_tokens=8))  # 3 + 8 = 11
+    scheduler.submit(make("b", max_tokens=7))  # 3 + 7 = 10 fits exactly
+
+
+def test_abort_running_returns_budget_and_frees_cache():
+    engine = FakeEngine({"a": [1] * 10})
+    log = []
+    request = make("a", max_tokens=10, log=log)
+    scheduler = Scheduler(engine, kv_budget_tokens=20)
+    scheduler.submit(request)
+    scheduler.step()
+    scheduler.step()
+    assert scheduler.reserved_tokens == 13
+
+    scheduler.abort("a")
+    scheduler.step()
+
+    assert request.finish_reason == "abort"
+    assert request.kv is None
+    assert scheduler.reserved_tokens == 0
+    assert scheduler.running == []
+    assert log == [("a", 1), ("a", 1), ("a", "abort")]
+    assert engine.calls[-2:] == [("turns", ["a"]), ("free", ["a"])]  # no decode after abort
+
+
+def test_abort_waiting_request_never_prefills():
+    engine = FakeEngine({"a": [1] * 10, "b": [2] * 2})
+    finishes = []
+    scheduler = Scheduler(engine, kv_budget_tokens=13)
+    scheduler.submit(make("a", max_tokens=10))
+    scheduler.step()
+    b = make("b", max_tokens=2)
+    b.on_finish = finishes.append
+    scheduler.submit(b)
+    scheduler.step()
+    assert list(scheduler.waiting) == [b]
+
+    scheduler.abort("b")
+    scheduler.step()
+    assert finishes == ["abort"]
+    assert b.status is Status.FINISHED
+    assert ("prefill", ["b"]) not in engine.calls
+    assert scheduler.reserved_tokens == 13  # a still holds its own
+
+
+def test_abort_before_first_step_and_when_idle():
+    engine = FakeEngine({"a": [1, 1]})
+    finishes = []
+    a = make("a", max_tokens=2)
+    a.on_finish = finishes.append
+    scheduler = Scheduler(engine)
+    scheduler.submit(a)
+    scheduler.abort("a")  # still in the inbox
+
+    assert scheduler.step() is False
+    assert finishes == ["abort"]
+    assert engine.calls == []
+
+
+def test_abort_unknown_or_finished_is_ignored():
+    engine = FakeEngine({"a": [EOS]})
+    finishes = []
+    a = make("a", max_tokens=5)
+    a.on_finish = finishes.append
+    scheduler = Scheduler(engine)
+    scheduler.submit(a)
+    run_to_end(scheduler)
+    scheduler.abort("a")
+    scheduler.abort("nobody")
+    assert scheduler.step() is False
+    assert finishes == ["stop"]
+    assert a.finish_reason == "stop"
+
+
+def test_stats_when_empty():
+    scheduler = Scheduler(FakeEngine({}), kv_budget_tokens=100)
+    assert scheduler.stats() == Stats(running=0, waiting=0, reserved_tokens=0, budget_tokens=100)
 
 
 # Real model. The same staggered workload runs in both decode modes; at temperature 0

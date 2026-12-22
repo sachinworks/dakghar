@@ -29,7 +29,7 @@ class Request:
     # Filled in by the scheduler and engine.
     status: Status = Status.WAITING
     output_ids: list[int] = field(default_factory=list)
-    finish_reason: str | None = None  # "stop", "length" or "abort"
+    finish_reason: str | None = None  # "stop", "length", "abort" or "error"
     kv: Any = None  # the engine's per-request KV cache
     generator: Any = None  # torch.Generator seeded from `seed`
     arrival_time: float = field(default_factory=time.monotonic)
