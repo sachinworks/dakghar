@@ -289,28 +289,55 @@ def test_seeded_output_does_not_depend_on_neighbours():
     assert len(set(alone)) > 1  # it really sampled
 
 
-@pytest.mark.slow
-def test_real_model_interleaved_matches_generate():
-    """Two requests taking turns on distilgpt2 give the same tokens as each run alone."""
+# Real model. The same staggered workload runs in both decode modes; at temperature 0
+# every request must get the tokens Engine.generate gives it alone (M2 and M3 proofs).
+
+REAL_WORKLOAD = [  # (step it is submitted at, id, prompt, max_tokens)
+    (0, "long", "The post office opens at", 20),
+    (0, "hi", "Hi", 8),
+    (3, "moon", "In 1969, the first person to walk on the moon was", 6),
+    (5, "fox", "The quick brown fox jumps over the lazy", 12),
+]
+
+
+@pytest.fixture(scope="module")
+def real_engine():
     from dakghar.engine import Engine
 
-    engine = Engine("distilgpt2")
-    prompts = {
-        "long": ("The post office opens at", 20),
-        "short": ("In 1969, the first person to walk on the moon was", 6),
-    }
-    requests = {
-        rid: Request(id=rid, prompt_ids=engine.tokenizer.encode(p), max_tokens=n, temperature=0)
-        for rid, (p, n) in prompts.items()
-    }
-    scheduler = Scheduler(engine)
-    scheduler.submit(requests["long"])
-    for _ in range(3):
-        scheduler.step()
-    scheduler.submit(requests["short"])
-    run_to_end(scheduler)
+    return Engine("distilgpt2")
 
-    for rid, request in requests.items():
-        expected = engine.generate(request.prompt_ids, prompts[rid][1])
-        assert request.output_ids == expected, rid
+
+def run_real_workload(engine, batched: bool) -> dict[str, Request]:
+    scheduler = Scheduler(engine, batched=batched)
+    requests = {}
+    step_no = 0
+    pending = list(REAL_WORKLOAD)
+    while True:
+        while pending and pending[0][0] == step_no:
+            _, rid, prompt, n = pending.pop(0)
+            requests[rid] = Request(
+                id=rid, prompt_ids=engine.tokenizer.encode(prompt), max_tokens=n, temperature=0
+            )
+            scheduler.submit(requests[rid])
+        if not scheduler.step() and not pending:
+            return requests
+        step_no += 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("batched", [False, True], ids=["turns", "batched"])
+def test_real_model_staggered_matches_generate(real_engine, batched):
+    requests = run_real_workload(real_engine, batched)
+    assert set(requests) == {rid for _, rid, _, _ in REAL_WORKLOAD}
+    for request in requests.values():
+        assert request.output_ids == real_engine.generate(request.prompt_ids, request.max_tokens)
         assert request.kv is None
+
+
+@pytest.mark.slow
+def test_real_model_batched_matches_turns(real_engine):
+    turns = run_real_workload(real_engine, batched=False)
+    batched = run_real_workload(real_engine, batched=True)
+    assert {rid: r.output_ids for rid, r in batched.items()} == {
+        rid: r.output_ids for rid, r in turns.items()
+    }

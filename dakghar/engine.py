@@ -38,6 +38,11 @@ def _from_hf(cache: DynamicCache) -> KV:
     return [(layer.keys, layer.values) for layer in cache.layers]
 
 
+def _pad_left(tensor: torch.Tensor, length: int) -> torch.Tensor:
+    """Pad a [heads, L_i, head_dim] tensor with zeros on the left of dim 1, to `length`."""
+    return torch.nn.functional.pad(tensor, (0, 0, length - tensor.shape[1], 0))
+
+
 class Engine:
     def __init__(self, model_name: str = "distilgpt2", device: str = "cpu"):
         self.device = torch.device(device)
@@ -57,9 +62,12 @@ class Engine:
         input_ids: torch.Tensor,
         cache: DynamicCache | None = None,
         position_ids: torch.Tensor | None = None,
+        attention_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, DynamicCache]:
         """One model call. Returns logits [B, T, vocab] and the extended cache."""
         kwargs = {"input_ids": input_ids, "position_ids": position_ids, "use_cache": True}
+        if attention_mask is not None:
+            kwargs["attention_mask"] = attention_mask
         if cache is not None:
             kwargs[self._cache_name] = cache
         out = self.model(**kwargs)
@@ -91,9 +99,54 @@ class Engine:
             result.append(logits[0, -1])
         return result
 
+    @torch.inference_mode()
     def decode_step_batched(self, requests: list[Request]) -> list[torch.Tensor]:
-        """One model call for all requests, with left-padded caches."""
-        raise NotImplementedError("M3")
+        """One model call for all requests, with left-padded caches.
+
+        Requests have caches of different lengths L_i. With L = max(L_i), each cache is
+        padded with zeros on the left to L, the mask hides the padding, and position_ids
+        gives each request its own position L_i. Padding goes on the left because the new
+        token's key and value are appended on the right. See ARCHITECTURE.md, "The engine".
+        """
+        if not requests:
+            return []
+        for r in requests:
+            if r.kv is None or not r.output_ids:
+                raise ValueError(f"request {r.id}: decode before prefill")
+
+        lengths = [r.kv[0][0].shape[1] for r in requests]
+        longest = max(lengths)
+        batch = len(requests)
+
+        # Every request's whole cache is copied into the stacked tensors on every step.
+        # That cost is deliberate here; it is what a block-based KV pool avoids.
+        layers = [
+            (
+                torch.stack([_pad_left(r.kv[i][0], longest) for r in requests]),
+                torch.stack([_pad_left(r.kv[i][1], longest) for r in requests]),
+            )
+            for i in range(self.n_layer)
+        ]
+        attention_mask = torch.zeros(batch, longest + 1, dtype=torch.long, device=self.device)
+        for row, length in enumerate(lengths):
+            attention_mask[row, longest - length :] = 1
+
+        logits, cache = self._forward(
+            input_ids=torch.tensor([[r.output_ids[-1]] for r in requests], device=self.device),
+            cache=_to_hf(layers),
+            position_ids=torch.tensor([[length] for length in lengths], device=self.device),
+            attention_mask=attention_mask,
+        )
+
+        # Slice each row back to its own L_i + 1 columns. clone() so a request does not
+        # keep the whole batch's tensors alive through a view.
+        out = _from_hf(cache)
+        for row, (r, length) in enumerate(zip(requests, lengths, strict=True)):
+            r.kv = [
+                (k[row, :, -(length + 1) :].clone(), v[row, :, -(length + 1) :].clone())
+                for k, v in out
+            ]
+        return [logits[row, -1] for row in range(batch)]
 
     def free(self, request: Request) -> None:
         """Drop the request's KV cache."""

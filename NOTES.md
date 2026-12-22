@@ -69,6 +69,35 @@ step  14  long   finished (stop)
 
 ## M3. True batching
 
+Done 2026-12-22. `Engine.decode_step_batched` and `bench/decode_timing.py` were written with an AI coding assistant at the author's request, as in M1 and M2.
+
+**Proof, part 1: same tokens.** At temperature 0, a staggered workload of four requests (two at step 0, one joining at step 3, one at step 5) gives identical tokens with `batched=False` and `batched=True`, and every request matches `Engine.generate` run alone (`tests/test_scheduler.py`). `python -m dakghar.scheduler` and `python -m dakghar.scheduler --batched` print identical logs. 57 tests pass.
+
+**Proof, part 2: throughput.** `python bench/decode_timing.py`, decode steps timed directly (no scheduler, no HTTP), median of 20 steps after one warm-up:
+
+```
+i386, Darwin 21.6.0, torch 2.2.2 (4 threads), transformers 4.57.6, python 3.12.1
+```
+
+| Running | Turns ms/step | Batched ms/step | Turns tok/s | Batched tok/s | Speed-up |
+|---|---|---|---|---|---|
+| 1 | 30.1 | 31.2 | 33 | 32 | 0.96x |
+| 2 | 70.4 | 46.8 | 28 | 43 | 1.50x |
+| 4 | 138.1 | 60.6 | 29 | 66 | 2.28x |
+| 8 | 251.5 | 79.4 | 32 | 101 | 3.17x |
+| 16 | 558.6 | 96.7 | 29 | 166 | 5.78x |
+
+Turns stays flat at about 30 tokens/s whatever the load: it is one request's speed, run N times. Batched rises with load while each step slows only a little (31 ms at 1, 97 ms at 16), which is the README's "throughput rises with users while each user slows a little", measured. At one request batching costs 4% for the padding and stacking. The risk table expected little gain on CPU with a model this small; that did not happen, because one decode step for one token is mostly fixed overhead (Python, kernel launches, weight reads), and a batch shares it.
+
+**How close are the logits?** Up to 1.8e-4 apart (absolute) over 5 steps on three prompts, on logits around -100, so about 2e-6 relative. KV entries differ by up to 2e-5. That is slightly over the plan's "about 1e-4", so the tests use 1e-3 absolute for logits and 1e-4 for the cache, and also assert the greedy token is the same. No near-tie flipped a token in any test or proof run.
+
+**Decisions made while writing it.**
+
+- `_forward` gained an `attention_mask` argument; it is passed only by the batched step. Prefill and turns are unchanged.
+- After the call, each request's slice of the batched cache is `clone()`d. Without it the slice is a view and keeps the whole `[B, heads, L, head_dim]` tensor alive until every request in the batch has moved on. A test checks the storage holds only the request's own cache.
+- The whole stacked cache is rebuilt every step, as the architecture planned. M3b (keep the stack between steps) is not done.
+- `Scheduler(batched=...)` still defaults to `False`; the server's `--batching` flag will choose in M4.
+
 ## M4. A real server
 
 Review notes for drafted code (`request.py`, `runner.py`, `server.py`): what was kept, what was rejected, and why.
