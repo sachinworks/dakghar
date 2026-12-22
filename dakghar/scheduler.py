@@ -10,8 +10,8 @@ See ARCHITECTURE.md, "Request lifecycle". One step() does four things in order:
 Only the inbox is shared between threads. Everything else is touched by the engine
 thread alone, so it needs no locks.
 
-M2 has no KV budget: every waiting request is admitted at the next step. The budget,
-abort() and stats() arrive in M4.
+There is no KV budget yet: every waiting request is admitted at the next step. The
+budget, abort() and stats() arrive in M4.
 """
 
 import argparse
@@ -39,7 +39,7 @@ class Scheduler:
     def __init__(self, engine: Engine, kv_budget_tokens: int = 4096, batched: bool = False):
         self.engine = engine
         self.kv_budget_tokens = kv_budget_tokens  # not enforced until M4
-        self.batched = batched  # decode_step_batched arrives in M3
+        self.batched = batched
         self._inbox: queue.SimpleQueue[Request] = queue.SimpleQueue()
         self.waiting: deque[Request] = deque()
         self.running: list[Request] = []
@@ -130,10 +130,11 @@ def main() -> None:
     parser.add_argument("--long-tokens", type=int, default=20)
     parser.add_argument("--short-tokens", type=int, default=5)
     parser.add_argument("--late-by", type=int, default=4, help="steps before the short one")
+    parser.add_argument("--batched", action="store_true", help="one model call per step (M3)")
     args = parser.parse_args()
 
     engine = Engine(args.model)
-    scheduler = Scheduler(engine)
+    scheduler = Scheduler(engine, batched=args.batched)
     step_no = 0
 
     def make(request_id: str, prompt: str, max_tokens: int) -> Request:
